@@ -40,6 +40,8 @@ older versions. After the restart, the third button adds the integration.
   switch to the settings view with the gear icon.
 - **Rename from the dashboard.** Only the displayed name changes – entity IDs never change, so automations,
   scripts and dashboards keep working (details below).
+- **Move plugs between rooms.** Portable plugs change rooms; pick the room in the card and Home Assistant's
+  areas follow, so room-based dashboards and automations see the plug in its new place.
 - **Timer per plug.** Several on/off times, weekdays, overnight times, and an optional date range
   (e.g. Christmas lights from 1 December to 6 January). The timer runs inside Home Assistant.
 - **Only what the plug supports.** Power, total energy, voltage, current and temperature are shown when the
@@ -101,7 +103,7 @@ to hide costs.
 
 | | Everyone | Admins |
 |---|---|---|
-| See shared plugs, switch them, rename them, set their timers | ✓ | ✓ |
+| See shared plugs, switch them, rename them, change their room, set their timers | ✓ | ✓ |
 | See locked plugs and their values | ✓ (if shared) | ✓ |
 | Switch or schedule locked plugs from the card | – | – (unlock first) |
 | Share, hide, lock and protect plugs | – | ✓ |
@@ -119,6 +121,14 @@ and keep working.
 
 Since Home Assistant 2026.11, names are composed of device and entity names. Voice assistants use the new
 name; aliases you set before are kept.
+
+## How rooms work
+
+The room list shows your Home Assistant areas, grouped by floor. Choosing a room sets the area of the plug's
+device, so its power and energy sensors move along; a room set directly on the switch entity is cleared so the
+plug follows its device. On a power strip the room applies to the whole strip. Entity and device IDs never
+change. Keep in mind that automations targeting an area (e.g. “turn off everything in the living room”) now
+include the plug in its new room – that is usually the point of moving it.
 
 ## Timer details
 
@@ -155,6 +165,8 @@ derselben Karte die Verwaltung: Steckdosen freigeben, ausblenden, **sperren** un
 (gesperrte Steckdose geht sofort wieder an, falls sie ausgeschaltet wird).
 
 Umbenennen ändert nur den angezeigten Namen, nie die Entitäts-ID – Automationen und Skripte laufen weiter.
+Den Raum wählt man direkt in der Karte (praktisch für mobile Steckdosen); er wird als Bereich in Home Assistant
+gesetzt, raumbasierte Dashboards und Automationen sehen die Steckdose dann im neuen Raum.
 Den Strompreis für die Kostenanzeige übernimmt die Karte automatisch aus den Energie-Einstellungen von Home
 Assistant (fester Preis oder Preis-Sensor, z. B. Tibber); mit `price:` in der Karte lässt er sich überschreiben.
 

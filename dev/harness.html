@@ -90,28 +90,35 @@
   const nextAt = (h, m, addDays = 0) => { const d = new Date(now); d.setDate(d.getDate() + addDays); d.setHours(h, m, 0, 0); return `${iso(d)}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`; };
   const base = { known: true, is_new: false, visible: true, locked: false, guard: false, related: {}, restore_options: {}, schedule: sched(), next: null };
   let plugs = [
-    { ...base, id: "p1", entity_id: "switch.christmas_tree", name: "Christmas tree", platform: "zha", manufacturer: "SONOFF", model: "S60ZBTPF", area: "Living room",
+    { ...base, id: "p1", entity_id: "switch.christmas_tree", name: "Christmas tree", platform: "zha", manufacturer: "SONOFF", model: "S60ZBTPF", area: "Living room", area_id: "living_room",
       related: { power: "sensor.christmas_tree_power", energy: "sensor.christmas_tree_energy", voltage: "sensor.christmas_tree_voltage", current: "sensor.christmas_tree_current", restore: "select.christmas_tree_power_on", led: "switch.christmas_tree_led" },
       restore_options: { off: "Off", on: "On", previous: "PreviousValue", toggle: "Toggle" },
       schedule: sched([{ id: "a", on: "16:00", off: "23:30", days: all.slice() }, { id: "b", on: "06:30", off: "08:00", days: weekdays.slice() }],
         { enabled: true, from: `${today.getFullYear()}-12-01`, to: `${today.getFullYear() + 1}-01-06` }),
       next: { at: nextAt(23, 30), action: "off" } },
-    { ...base, id: "p2", entity_id: "switch.cabinet_light", name: "Display cabinet", platform: "matter", manufacturer: "Onvis", model: "S4", area: "Dining room",
+    { ...base, id: "p2", entity_id: "switch.cabinet_light", name: "Display cabinet", platform: "matter", manufacturer: "Onvis", model: "S4", area: "Dining room", area_id: "dining_room",
       related: { restore: "select.cabinet_light_power_on" }, restore_options: { on: "on", off: "off", toggle: "toggle", previous: "previous" },
       schedule: sched([{ id: "c", on: "18:00", off: "22:00", days: all.slice() }]), next: { at: nextAt(18, 0, 1), action: "on" } },
-    { ...base, id: "p3", entity_id: "switch.coffee_machine", name: "Coffee machine", platform: "fritzbox", manufacturer: "AVM", model: "FRITZ!Smart Energy 200", area: "Kitchen",
+    { ...base, id: "p3", entity_id: "switch.coffee_machine", name: "Coffee machine", platform: "fritzbox", manufacturer: "AVM", model: "FRITZ!Smart Energy 200", area: "Kitchen", area_id: "kitchen",
       related: { power: "sensor.coffee_machine_power", energy: "sensor.coffee_machine_energy", voltage: "sensor.coffee_machine_voltage", temperature: "sensor.coffee_machine_temperature" } },
-    { ...base, id: "p4", entity_id: "switch.garage_door", name: "Garage door", platform: "zha", manufacturer: "Shelly", model: "Power Strip", area: "Garage",
+    { ...base, id: "p4", entity_id: "switch.garage_door", name: "Garage door", platform: "zha", manufacturer: "Shelly", model: "Power Strip", area: "Garage", area_id: "garage",
       locked: true, guard: true, related: { power: "sensor.garage_door_power" } },
-    { ...base, id: "p5", entity_id: "switch.router", name: "Router", platform: "zha", manufacturer: "Shelly", model: "Power Strip", area: "Garage",
+    { ...base, id: "p5", entity_id: "switch.router", name: "Router", platform: "zha", manufacturer: "Shelly", model: "Power Strip", area: "Garage", area_id: "garage",
       visible: false, locked: true, related: { power: "sensor.router_power" } },
-    { ...base, id: "p6", entity_id: "switch.fridge", name: "Fridge", platform: "matter", manufacturer: "Onvis", model: "S4", area: "Utility room",
+    { ...base, id: "p6", entity_id: "switch.fridge", name: "Fridge", platform: "matter", manufacturer: "Onvis", model: "S4", area: "Utility room", area_id: "utility_room",
       visible: false, locked: true, guard: true },
-    { ...base, id: "p7", entity_id: "switch.desk_lamp", name: "Desk lamp", platform: "tasmota", manufacturer: "Gosund", model: "SP111", area: "Office", visible: false },
-    { ...base, id: "p8", entity_id: "switch.aquarium_light", name: "Aquarium light", platform: "localtuya", manufacturer: null, model: null, area: "Dining room",
+    { ...base, id: "p7", entity_id: "switch.desk_lamp", name: "Desk lamp", platform: "tasmota", manufacturer: "Gosund", model: "SP111", area: "Office", area_id: "office", visible: false },
+    { ...base, id: "p8", entity_id: "switch.aquarium_light", name: "Aquarium light", platform: "localtuya", manufacturer: null, model: null, area: "Dining room", area_id: "dining_room",
       known: false, is_new: true, visible: false },
   ];
 
+  const FLOORS = [{ id: "ground", name: "Ground floor", level: 0 }, { id: "upper", name: "Upper floor", level: 1 }];
+  const AREAS = [
+    { id: "dining_room", name: "Dining room", floor_id: "ground" }, { id: "kitchen", name: "Kitchen", floor_id: "ground" },
+    { id: "living_room", name: "Living room", floor_id: "ground" }, { id: "utility_room", name: "Utility room", floor_id: "ground" },
+    { id: "bedroom", name: "Bedroom", floor_id: "upper" }, { id: "office", name: "Office", floor_id: "upper" },
+    { id: "garage", name: "Garage", floor_id: null },
+  ];
   const hourly = (fn) => Array.from({ length: 24 }, (_, i) => fn((new Date(now).getHours() - 23 + i + 24) % 24, i));
   const daily = (fn) => Array.from({ length: 30 }, (_, i) => fn(i));
   const wave = (i, a) => Math.sin(i / 3) * a;
@@ -156,12 +163,16 @@
         switch (msg.type) {
           case "plug_manager/list": {
             const list = isAdmin() ? plugs : plugs.filter((p) => p.known && p.visible);
-            return { is_admin: isAdmin(), version: "dev", plugs: JSON.parse(JSON.stringify(list)) };
+            return { is_admin: isAdmin(), version: "dev", plugs: JSON.parse(JSON.stringify(list)), areas: AREAS, floors: FLOORS };
           }
           case "plug_manager/configure":
             for (const key of ["visible", "locked", "guard", "known"]) if (key in msg) plug[key] = msg[key];
             plug.known = true; plug.is_new = false; if (!plug.locked) plug.guard = false; notify(); return null;
           case "plug_manager/rename": plug.name = msg.name; notify(); return null;
+          case "plug_manager/area": {
+            const area = AREAS.find((a) => a.id === msg.area_id);
+            plug.area_id = area ? area.id : null; plug.area = area ? area.name : null; notify(); return null;
+          }
           case "plug_manager/schedule": plug.schedule = msg.schedule; notify(); return null;
           case "plug_manager/switch":
             if (plug.locked && !isAdmin()) throw { code: "unauthorized", message: "locked" };

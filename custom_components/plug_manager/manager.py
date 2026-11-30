@@ -15,6 +15,7 @@ from homeassistant.helpers import (
     area_registry as ar,
     device_registry as dr,
     entity_registry as er,
+    floor_registry as fr,
 )
 from homeassistant.helpers.event import (
     async_call_later,
@@ -103,11 +104,14 @@ class PlugManager:
                 er.EVENT_ENTITY_REGISTRY_UPDATED, self._async_registry_updated
             )
         )
-        self._unsubs.append(
-            self.hass.bus.async_listen(
-                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._async_registry_updated
+        for event_type in (
+            dr.EVENT_DEVICE_REGISTRY_UPDATED,
+            ar.EVENT_AREA_REGISTRY_UPDATED,
+            fr.EVENT_FLOOR_REGISTRY_UPDATED,
+        ):
+            self._unsubs.append(
+                self.hass.bus.async_listen(event_type, self._async_registry_updated)
             )
-        )
         self._async_update_guard()
 
     async def async_stop(self) -> None:
@@ -268,6 +272,8 @@ class PlugManager:
             "manufacturer": device.manufacturer if device else None,
             "model": device.model if device else None,
             "area": area_name,
+            "area_id": area_id,
+            "shared_device": not item["single"],
             "known": conf["known"],
             "is_new": not conf["known"],
             "visible": conf["visible"],
@@ -287,7 +293,30 @@ class PlugManager:
         if not is_admin:
             plugs = [plug for plug in plugs if plug["known"] and plug["visible"]]
         plugs.sort(key=lambda plug: plug["name"].casefold())
-        return {"is_admin": is_admin, "version": VERSION, "plugs": plugs}
+        areas = sorted(
+            (
+                {"id": area.id, "name": area.name, "floor_id": area.floor_id}
+                for area in ar.async_get(self.hass).async_list_areas()
+            ),
+            key=lambda area: area["name"].casefold(),
+        )
+        floors = sorted(
+            (
+                {"id": floor.floor_id, "name": floor.name, "level": floor.level}
+                for floor in fr.async_get(self.hass).async_list_floors()
+            ),
+            key=lambda floor: (
+                floor["level"] if floor["level"] is not None else 999,
+                floor["name"].casefold(),
+            ),
+        )
+        return {
+            "is_admin": is_admin,
+            "version": VERSION,
+            "plugs": plugs,
+            "areas": areas,
+            "floors": floors,
+        }
 
     # ------------------------------------------------------------------
     # Permissions
@@ -355,6 +384,30 @@ class PlugManager:
             dr.async_get(self.hass).async_update_device(device.id, name_by_user=name)
         else:
             er.async_get(self.hass).async_update_entity(entry.entity_id, name=name)
+        self._async_notify()
+
+    @callback
+    def async_set_area(self, plug_id: str, area_id: str | None) -> None:
+        """Move a plug to another room (area). Entity and device IDs stay the same.
+
+        The room belongs to the device, so its sensors move along; on a power strip
+        this moves the whole strip. A room set directly on the switch entity is
+        cleared so the plug follows its device.
+        """
+        if area_id is not None and ar.async_get(self.hass).async_get_area(area_id) is None:
+            raise ValueError(f"unknown area: {area_id}")
+        item = self._async_find(plug_id)
+        if item is None:
+            raise HomeAssistantError("plug not found")
+        entry: er.RegistryEntry = item["entry"]
+        device: dr.DeviceEntry | None = item["device"]
+        ent_reg = er.async_get(self.hass)
+        if device is not None:
+            dr.async_get(self.hass).async_update_device(device.id, area_id=area_id)
+            if entry.area_id is not None and entry.area_id != area_id:
+                ent_reg.async_update_entity(entry.entity_id, area_id=None)
+        else:
+            ent_reg.async_update_entity(entry.entity_id, area_id=area_id)
         self._async_notify()
 
     async def async_switch(self, plug_id: str, turn_on: bool, context: Context) -> None:

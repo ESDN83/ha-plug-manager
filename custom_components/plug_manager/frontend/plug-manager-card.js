@@ -6,7 +6,7 @@
  * which serves this file and stores all settings.
  */
 (() => {
-  const CARD_VERSION = "0.1.1";
+  const CARD_VERSION = "0.2.0";
   const CARD_TAG = "plug-manager-card";
   if (customElements.get(CARD_TAG)) return;
 
@@ -100,6 +100,10 @@
       cost_entity: "Costs use the current electricity price from the Energy dashboard.",
       cost_fixed: "Costs use the electricity price from the Energy dashboard.",
       cost_card: "Costs use the price set in the card.",
+      room: "Room",
+      no_room: "No room",
+      other_rooms: "Other rooms",
+      room_strip_hint: "The room applies to the whole power strip.",
     },
     de: {
       title: "Steckdosen",
@@ -187,6 +191,10 @@
       cost_entity: "Kosten mit dem aktuellen Strompreis aus dem Energie-Dashboard.",
       cost_fixed: "Kosten mit dem Strompreis aus dem Energie-Dashboard.",
       cost_card: "Kosten mit dem in der Karte eingestellten Preis.",
+      room: "Raum",
+      no_room: "Kein Raum",
+      other_rooms: "Weitere Räume",
+      room_strip_hint: "Der Raum gilt für die ganze Steckdosenleiste.",
     },
   };
 
@@ -287,6 +295,11 @@
       return;
     }
     morphChildren(from, to, active);
+    if (from.nodeName === "SELECT" && from !== active) {
+      const selected = to.querySelector("option[selected]");
+      const value = selected ? selected.getAttribute("value") : "";
+      if (from.value !== value) from.value = value;
+    }
   }
 
   function morphChildren(fromParent, toParent, active) {
@@ -577,6 +590,8 @@
     async _fetch() {
       const result = await this._hass.callWS({ type: "plug_manager/list" });
       this._plugs = result.plugs || [];
+      this._areas = result.areas || [];
+      this._floors = result.floors || [];
       this._isAdmin = !!result.is_admin;
       this._loadError = null;
       const tracked = new Set();
@@ -706,6 +721,7 @@
       const state = this._state(plug.entity_id);
       if (!state || state.state === "unavailable") return this._t("unavailable");
       const parts = [];
+      if (plug.area) parts.push(plug.area);
       if (plug.locked) parts.push(this._t("locked"));
       parts.push(state.state === "on" ? this._t("on") : state.state === "off" ? this._t("off") : state.state);
       const power = plug.related && plug.related.power;
@@ -821,12 +837,33 @@
             <button class="btn" data-action="rename-cancel" data-id="${esc(plug.id)}">${esc(this._t("cancel"))}</button>
           </div>
           <p class="muted small">${esc(this._t("rename_hint"))}</p>
+          ${this._roomHtml(plug)}
         </div>`;
       }
       return `<div class="sec" data-key="name-view"><div class="row">
           <div class="grow"><div class="lbl">${esc(this._t("name"))}</div><div class="val">${esc(plug.name)}</div></div>
           <button class="btn" data-action="rename-start" data-id="${esc(plug.id)}">${ICON.pencil}<span>${esc(this._t("rename"))}</span></button>
-        </div></div>`;
+        </div>${this._roomHtml(plug)}</div>`;
+    }
+
+    _roomHtml(plug) {
+      const areas = this._areas || [];
+      const floors = this._floors || [];
+      const option = (area) =>
+        `<option value="${esc(area.id)}" ${area.id === plug.area_id ? "selected" : ""}>${esc(area.name)}</option>`;
+      let options = `<option value="" ${plug.area_id ? "" : "selected"}>${esc(this._t("no_room"))}</option>`;
+      if (floors.length) {
+        for (const floor of floors) {
+          const list = areas.filter((area) => area.floor_id === floor.id);
+          if (list.length) options += `<optgroup label="${esc(floor.name)}">${list.map(option).join("")}</optgroup>`;
+        }
+        const rest = areas.filter((area) => !floors.some((floor) => floor.id === area.floor_id));
+        if (rest.length) options += `<optgroup label="${esc(this._t("other_rooms"))}">${rest.map(option).join("")}</optgroup>`;
+      } else {
+        options += areas.map(option).join("");
+      }
+      const hint = plug.shared_device ? `<p class="muted small">${esc(this._t("room_strip_hint"))}</p>` : "";
+      return `<label class="field" data-key="room"><span class="lbl">${esc(this._t("room"))}</span><select class="input" data-action="area" data-id="${esc(plug.id)}">${options}</select></label>${hint}`;
     }
 
     _scheduleHtml(plug) {
@@ -1160,6 +1197,8 @@
         });
       } else if (action === "guard") {
         this._configure(id, { guard: el.checked });
+      } else if (action === "area") {
+        this._setArea(id, el.value || null);
       }
     }
 
@@ -1216,6 +1255,22 @@
       } catch (err) {
         this._showError(err);
       }
+    }
+
+    async _setArea(id, areaId) {
+      const plug = this._plug(id);
+      if (plug) {
+        const area = (this._areas || []).find((a) => a.id === areaId);
+        plug.area_id = areaId;
+        plug.area = area ? area.name : null;
+      }
+      this._scheduleRender();
+      try {
+        await this._hass.callWS({ type: "plug_manager/area", plug_id: id, area_id: areaId });
+      } catch (err) {
+        this._showError(err);
+      }
+      this._fetchSoon();
     }
 
     async _configure(id, changes) {

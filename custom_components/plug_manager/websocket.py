@@ -26,6 +26,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_subscribe,
         ws_configure,
         ws_rename,
+        ws_area,
         ws_schedule,
         ws_switch,
         ws_option,
@@ -132,6 +133,31 @@ def ws_rename(
         return
     try:
         manager.async_rename(msg["plug_id"], msg["name"])
+    except ValueError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
+        return
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_HOME_ASSISTANT_ERROR, str(err))
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "plug_manager/area",
+        vol.Required("plug_id"): str,
+        vol.Required("area_id"): vol.Any(str, None),
+    }
+)
+@callback
+def ws_area(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Move a plug to another room (never changes entity or device IDs)."""
+    if (manager := _checked_manager(hass, connection, msg)) is None:
+        return
+    try:
+        manager.async_set_area(msg["plug_id"], msg["area_id"] or None)
     except ValueError as err:
         connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
         return
