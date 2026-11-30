@@ -43,7 +43,8 @@ older versions. After the restart, the third button adds the integration.
 - **Move plugs between rooms.** Portable plugs change rooms; pick the room in the card and Home Assistant's
   areas follow, so room-based dashboards and automations see the plug in its new place.
 - **Timer per plug.** Several on/off times, weekdays, overnight times, and an optional date range
-  (e.g. Christmas lights from 1 December to 6 January). The timer runs inside Home Assistant.
+  (e.g. Christmas lights from 1 December to 6 January). The timer runs inside Home Assistant and catches up
+  switching times that a plug missed while it was unreachable or Home Assistant was offline.
 - **Only what the plug supports.** Power, total energy, voltage, current and temperature are shown when the
   plug has those sensors. Power-on behaviour after a power failure and the LED switch appear only if the
   device offers them.
@@ -134,8 +135,13 @@ include the plug in its new room – that is usually the point of moving it.
 
 - Times use the Home Assistant time zone.
 - An off time earlier than the on time means “the next morning” (e.g. on 22:00, off 01:00).
-- Switching times missed while Home Assistant was offline are not caught up.
-- A plug can be switched by hand at any time; the next timer event applies as usual.
+- **Missed switching times are caught up.** If a plug is unreachable at a switching time, Plug Manager
+  switches it as soon as it is reachable again (the card shows “switches off once reachable”). After a
+  restart of Home Assistant, switching times that fell into the downtime are caught up the same way (up to
+  7 days back). Only the latest missed action counts: a plug that missed “on 16:00” and “off 23:30” is just
+  switched off.
+- Manual switching is respected: a plug switched by hand while it was reachable is not changed back; the next
+  timer event applies as usual.
 
 ## Protection details
 

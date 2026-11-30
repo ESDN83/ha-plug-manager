@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict, deque
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import Any, Callable
 
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -22,6 +23,7 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_change,
 )
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -29,6 +31,10 @@ from . import logic
 from .const import GUARD_DELAY, STORAGE_KEY, STORAGE_VERSION, VERSION
 
 _LOGGER = logging.getLogger(__name__)
+
+AVAILABLE_STATES = ("on", "off")
+# How often the "last seen" timestamp is written while nothing else changes.
+LAST_SEEN_INTERVAL = timedelta(minutes=5)
 
 GUARD_TEXT = {
     "en": "“{name}” was switched off although it is protected. Plug Manager switched it back on.",
@@ -77,6 +83,12 @@ class PlugManager:
         self._guard_unsub: CALLBACK_TYPE | None = None
         self._notify_unsub: CALLBACK_TYPE | None = None
         self._own_contexts: deque[str] = deque(maxlen=200)
+        # Timer actions that could not be carried out yet (plug unreachable,
+        # Home Assistant offline). Applied as soon as the plug is reachable.
+        self._pending: dict[str, str] = {}
+        self._last_seen: datetime | None = None
+        self._last_seen_saved: datetime | None = None
+        self._watch_unsub: CALLBACK_TYPE | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle and storage
@@ -85,6 +97,11 @@ class PlugManager:
     async def async_load(self) -> None:
         """Load the stored settings."""
         data = await self._store.async_load() or {}
+        if isinstance(data.get("last_seen"), str):
+            self._last_seen = dt_util.parse_datetime(data["last_seen"])
+        for plug_id, action in (data.get("pending") or {}).items():
+            if action in AVAILABLE_STATES:
+                self._pending[plug_id] = action
         for plug_id, stored in (data.get("plugs") or {}).items():
             conf = _default_conf()
             conf.update({k: v for k, v in stored.items() if k in conf})
@@ -112,6 +129,10 @@ class PlugManager:
             self._unsubs.append(
                 self.hass.bus.async_listen(event_type, self._async_registry_updated)
             )
+        self._unsubs.append(
+            self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._async_hass_stop)
+        )
+        self._unsubs.append(async_at_started(self.hass, self._async_started))
         self._async_update_guard()
 
     async def async_stop(self) -> None:
@@ -119,16 +140,42 @@ class PlugManager:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        if self._guard_unsub:
-            self._guard_unsub()
-            self._guard_unsub = None
-        if self._notify_unsub:
-            self._notify_unsub()
-            self._notify_unsub = None
+        for attr in ("_guard_unsub", "_notify_unsub", "_watch_unsub"):
+            if unsub := getattr(self, attr):
+                unsub()
+                setattr(self, attr, None)
+        self._last_seen = dt_util.now()
         await self._store.async_save(self._data_to_save())
 
+    @callback
+    def _async_hass_stop(self, _event: Event) -> None:
+        """Remember when Home Assistant went down; the store writes it on shutdown."""
+        self._last_seen = dt_util.now()
+        self._async_save()
+
+    @callback
+    def _async_started(self, _hass: HomeAssistant) -> None:
+        """Catch up timer actions that were due while Home Assistant was offline."""
+        now = dt_util.now()
+        if self._last_seen is not None:
+            since = dt_util.as_local(self._last_seen).replace(tzinfo=None)
+            local_now = now.replace(tzinfo=None)
+            for plug_id, conf in self._conf.items():
+                if action := logic.missed_action(conf["schedule"], since, local_now):
+                    _LOGGER.info("Timer action %s for %s was missed and will be caught up", action, plug_id)
+                    self._pending[plug_id] = action
+        self._last_seen = now
+        self._last_seen_saved = now
+        self._async_save()
+        self._async_update_watch()
+        self._async_apply_pending()
+
     def _data_to_save(self) -> dict[str, Any]:
-        return {"plugs": deepcopy(self._conf)}
+        return {
+            "plugs": deepcopy(self._conf),
+            "pending": dict(self._pending),
+            "last_seen": self._last_seen.isoformat() if self._last_seen else None,
+        }
 
     @callback
     def _async_save(self) -> None:
@@ -283,6 +330,7 @@ class PlugManager:
             "restore_options": restore_options,
             "schedule": conf["schedule"],
             "next": logic.next_action(conf["schedule"], now),
+            "pending": self._pending.get(entry.id),
         }
 
     @callback
@@ -362,6 +410,9 @@ class PlugManager:
         validated = logic.validate_schedule(schedule)
         conf = self._conf.setdefault(plug_id, _default_conf())
         conf["schedule"] = validated
+        # A new timer replaces whatever was still waiting to be caught up.
+        if self._pending.pop(plug_id, None) is not None:
+            self._async_update_watch()
         self._async_save()
         self._async_notify()
 
@@ -481,6 +532,7 @@ class PlugManager:
         today = local.date()
         ent_reg = er.async_get(self.hass)
         fired = False
+        pending_changed = False
         for plug_id, conf in self._conf.items():
             actions = logic.actions_at(conf["schedule"], today, hhmm)
             if not actions:
@@ -488,14 +540,95 @@ class PlugManager:
             entry = ent_reg.async_get(plug_id)
             if entry is None or entry.disabled_by is not None:
                 continue
+            action = actions[-1]
+            state = self.hass.states.get(entry.entity_id)
+            if state is None or state.state not in AVAILABLE_STATES:
+                # Unreachable right now: switch as soon as the plug is back.
+                _LOGGER.info("%s is unreachable, timer action %s will be caught up", entry.entity_id, action)
+                self._pending[plug_id] = action
+                pending_changed = True
+                continue
+            if self._pending.pop(plug_id, None) is not None:
+                pending_changed = True
             context = Context()
             self._own_contexts.append(context.id)
-            _LOGGER.debug("Timer: switching %s %s", entry.entity_id, actions[-1])
+            _LOGGER.debug("Timer: switching %s %s", entry.entity_id, action)
             self.hass.async_create_task(
-                self._async_call_switch(entry.entity_id, actions[-1] == "on", context)
+                self._async_call_switch(entry.entity_id, action == "on", context)
             )
             fired = True
-        if fired:
+        self._last_seen = now
+        if (
+            fired
+            or pending_changed
+            or self._last_seen_saved is None
+            or now - self._last_seen_saved >= LAST_SEEN_INTERVAL
+        ):
+            self._last_seen_saved = now
+            self._async_save()
+        if pending_changed:
+            self._async_update_watch()
+        if fired or pending_changed:
+            self._async_notify()
+
+    # ------------------------------------------------------------------
+    # Catching up missed timer actions
+    # ------------------------------------------------------------------
+
+    @callback
+    def _async_update_watch(self) -> None:
+        """Watch the plugs that still have a missed timer action."""
+        if self._watch_unsub:
+            self._watch_unsub()
+            self._watch_unsub = None
+        ent_reg = er.async_get(self.hass)
+        entity_ids = [entry.entity_id for plug_id in self._pending if (entry := ent_reg.async_get(plug_id))]
+        if entity_ids:
+            self._watch_unsub = async_track_state_change_event(
+                self.hass, entity_ids, self._async_watch_event
+            )
+
+    @callback
+    def _async_watch_event(self, event: Event) -> None:
+        new = event.data.get("new_state")
+        if new is None or new.state not in AVAILABLE_STATES:
+            return
+        entry = er.async_get(self.hass).async_get(new.entity_id)
+        if entry is not None and entry.id in self._pending:
+            self._async_apply_pending(entry.id)
+
+    @callback
+    def _async_apply_pending(self, only: str | None = None) -> None:
+        """Carry out missed timer actions for plugs that are reachable again."""
+        if not self._pending:
+            return
+        ent_reg = er.async_get(self.hass)
+        changed = False
+        for plug_id, action in list(self._pending.items()):
+            if only is not None and plug_id != only:
+                continue
+            entry = ent_reg.async_get(plug_id)
+            conf = self._conf.get(plug_id)
+            if entry is None or conf is None or not conf["schedule"].get("enabled"):
+                del self._pending[plug_id]
+                changed = True
+                continue
+            state = self.hass.states.get(entry.entity_id)
+            if state is None or state.state not in AVAILABLE_STATES:
+                continue
+            del self._pending[plug_id]
+            changed = True
+            if state.state == action:
+                continue
+            _LOGGER.info("Catching up missed timer action: switching %s %s", entry.entity_id, action)
+            context = Context()
+            self._own_contexts.append(context.id)
+            self.hass.async_create_task(
+                self._async_call_switch(entry.entity_id, action == "on", context)
+            )
+        if changed:
+            self._async_save()
+            self._async_update_watch()
             self._async_notify()
 
     # ------------------------------------------------------------------

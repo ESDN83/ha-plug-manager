@@ -6,7 +6,7 @@
  * which serves this file and stores all settings.
  */
 (() => {
-  const CARD_VERSION = "0.2.0";
+  const CARD_VERSION = "0.3.0";
   const CARD_TAG = "plug-manager-card";
   if (customElements.get(CARD_TAG)) return;
 
@@ -104,6 +104,8 @@
       no_room: "No room",
       other_rooms: "Other rooms",
       room_strip_hint: "The room applies to the whole power strip.",
+      catch_up_on: "switches on once reachable",
+      catch_up_off: "switches off once reachable",
     },
     de: {
       title: "Steckdosen",
@@ -195,6 +197,8 @@
       no_room: "Kein Raum",
       other_rooms: "Weitere Räume",
       room_strip_hint: "Der Raum gilt für die ganze Steckdosenleiste.",
+      catch_up_on: "schaltet ein, sobald erreichbar",
+      catch_up_off: "schaltet aus, sobald erreichbar",
     },
   };
 
@@ -719,7 +723,13 @@
 
     _statusText(plug) {
       const state = this._state(plug.entity_id);
-      if (!state || state.state === "unavailable") return this._t("unavailable");
+      if (!state || state.state === "unavailable") {
+        const parts = [];
+        if (plug.area) parts.push(plug.area);
+        parts.push(this._t("unavailable"));
+        if (plug.pending) parts.push(this._t(plug.pending === "on" ? "catch_up_on" : "catch_up_off"));
+        return parts.join(" · ");
+      }
       const parts = [];
       if (plug.area) parts.push(plug.area);
       if (plug.locked) parts.push(this._t("locked"));

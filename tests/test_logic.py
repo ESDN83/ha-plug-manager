@@ -128,6 +128,61 @@ class NextActionTest(unittest.TestCase):
         self.assertIsNone(logic.next_action(schedule([]), datetime(2026, 11, 30, 12, 0)))
 
 
+class MissedActionTest(unittest.TestCase):
+    def setUp(self):
+        self.sched = schedule([{"on": "16:00", "off": "23:30", "days": ALL}])
+
+    def test_latest_missed_action_wins(self):
+        # Offline from 15:00 to 23:45: on and off were missed, off is the latest.
+        self.assertEqual(
+            logic.missed_action(self.sched, datetime(2026, 11, 30, 15, 0), datetime(2026, 11, 30, 23, 45)),
+            "off",
+        )
+        # Offline from 15:00 to 17:00: only the on time was missed.
+        self.assertEqual(
+            logic.missed_action(self.sched, datetime(2026, 11, 30, 15, 0), datetime(2026, 11, 30, 17, 0)),
+            "on",
+        )
+
+    def test_nothing_missed(self):
+        self.assertIsNone(
+            logic.missed_action(self.sched, datetime(2026, 11, 30, 16, 30), datetime(2026, 11, 30, 17, 0))
+        )
+        # An event exactly at "since" was already handled.
+        self.assertIsNone(
+            logic.missed_action(self.sched, datetime(2026, 11, 30, 16, 0), datetime(2026, 11, 30, 16, 10))
+        )
+        self.assertIsNone(
+            logic.missed_action(schedule([], None), datetime(2026, 11, 30, 1, 0), datetime(2026, 11, 30, 23, 0))
+        )
+        disabled = schedule([{"on": "16:00", "off": "23:30"}], enabled=False)
+        self.assertIsNone(
+            logic.missed_action(disabled, datetime(2026, 11, 30, 15, 0), datetime(2026, 11, 30, 17, 0))
+        )
+
+    def test_across_midnight_and_days(self):
+        friday_only = [False, False, False, False, True, False, False]
+        sched = schedule([{"on": "22:00", "off": "01:00", "days": friday_only}])
+        # Offline Friday 21:00 until Saturday 00:30: the on time was missed.
+        self.assertEqual(logic.missed_action(sched, datetime(2026, 12, 4, 21, 0), datetime(2026, 12, 5, 0, 30)), "on")
+        # Until Saturday 02:00: the overnight off time is the latest.
+        self.assertEqual(logic.missed_action(sched, datetime(2026, 12, 4, 21, 0), datetime(2026, 12, 5, 2, 0)), "off")
+
+    def test_lookback_is_limited(self):
+        # Two weeks offline: only the last CATCH_UP_DAYS are looked at, still "off" at 23:30 yesterday.
+        self.assertEqual(
+            logic.missed_action(self.sched, datetime(2026, 11, 1, 0, 0), datetime(2026, 11, 30, 12, 0)),
+            "off",
+        )
+
+    def test_same_minute_on_wins(self):
+        sched = schedule([{"on": "08:00", "off": "12:00"}, {"on": "12:00", "off": "13:00"}])
+        self.assertEqual(
+            logic.missed_action(sched, datetime(2026, 11, 30, 11, 0), datetime(2026, 11, 30, 12, 30)),
+            "on",
+        )
+
+
 class DiscoveryTest(unittest.TestCase):
     def test_candidates(self):
         self.assertTrue(logic.is_candidate("switch", "zha", False, None, "a4:c1-1"))

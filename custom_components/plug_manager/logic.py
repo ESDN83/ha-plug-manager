@@ -14,6 +14,8 @@ WEEK = 7
 MAX_SLOTS = 12
 # How far ahead the "next switching time" is searched.
 LOOKAHEAD_DAYS = 370
+# How far back a missed switching time is caught up.
+CATCH_UP_DAYS = 7
 
 TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
@@ -311,6 +313,42 @@ def actions_at(schedule: dict[str, Any], today: date, hhmm: str) -> list[str]:
         if slot.get("on") == hhmm and days[today.weekday()] and in_period(schedule, today):
             actions.append("on")
     return actions
+
+
+def _events_on_day(schedule: dict[str, Any], day: date) -> list[tuple[datetime, str]]:
+    """All switching events (time, "on"/"off") that happen on a calendar day."""
+    events: list[tuple[datetime, str]] = []
+    for slot in schedule.get("slots", []):
+        for kind in ("on", "off"):
+            hhmm = slot.get(kind)
+            if not hhmm:
+                continue
+            ref = _off_reference_day(slot, day) if kind == "off" else day
+            if not slot["days"][ref.weekday()] or not in_period(schedule, ref):
+                continue
+            events.append((datetime.combine(day, _parse_time(hhmm)), kind))
+    return events
+
+
+def missed_action(schedule: dict[str, Any], since: datetime, now: datetime) -> str | None:
+    """Return the most recent action due after ``since`` and up to ``now`` (naive local times).
+
+    Used to catch up switching times that were missed because Home Assistant was
+    offline. Only the latest one counts; at the same minute "on" wins, like the timer.
+    """
+    if not schedule.get("enabled") or not schedule.get("slots") or now <= since:
+        return None
+    start = max(since, now - timedelta(days=CATCH_UP_DAYS))
+    best: tuple[datetime, int, str] | None = None
+    day = start.date()
+    while day <= now.date():
+        for at, kind in _events_on_day(schedule, day):
+            if start < at <= now:
+                candidate = (at, 1 if kind == "on" else 0, kind)
+                if best is None or candidate[:2] > best[:2]:
+                    best = candidate
+        day += timedelta(days=1)
+    return best[2] if best else None
 
 
 def next_action(schedule: dict[str, Any], now: datetime) -> dict[str, str] | None:
