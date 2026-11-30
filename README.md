@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="custom_components/plug_manager/brand/dark_logo@2x.png">
+  <img src="custom_components/plug_manager/brand/logo@2x.png" alt="Plug Manager" width="420">
+</picture>
+
 # Plug Manager for Home Assistant
 
 [![Validate](https://github.com/ESDN83/ha-plug-manager/actions/workflows/validate.yml/badge.svg)](https://github.com/ESDN83/ha-plug-manager/actions/workflows/validate.yml)
@@ -159,6 +164,9 @@ connection.
 - `dev/harness.html` renders the card with a mocked Home Assistant at phone, tablet and desktop widths. Serve
   the repository folder with any static web server (e.g. `python -m http.server`) and open
   `/dev/harness.html`.
+- Brand images (Home Assistant 2026.3+ serves them from `custom_components/plug_manager/brand/`, also for the
+  Marketplace and the update entity) are rendered from `dev/brand.html` with a headless browser at the exact
+  size and a transparent background.
 
 ---
 

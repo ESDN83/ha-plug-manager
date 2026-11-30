@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plug Manager brand images</title>
+<!--
+  Source of the brand images in custom_components/plug_manager/brand/.
+  Render with a headless browser at the exact size, transparent background:
+    ?what=icon&scale=1     256 x 256
+    ?what=icon&scale=2     512 x 512
+    ?what=logo&scale=1&theme=light|dark   LOGO_W x 128
+    ?what=logo&scale=2&theme=light|dark   (2 x LOGO_W) x 256
+-->
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<script>
+  const LOGO_W = 578; // icon 128 + gap + word mark, trimmed
+  const p = new URLSearchParams(location.search);
+  const scale = Number(p.get("scale") || 1);
+  const dark = p.get("theme") === "dark";
+  const icon = `
+    <rect x="0" y="0" width="256" height="256" rx="58" fill="#1F5FD1"/>
+    <g fill="none" stroke="#FFFFFF" stroke-width="17" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M98 42v42M146 42v42"/>
+      <path d="M72 84h100v34a50 50 0 0 1-100 0z"/>
+      <path d="M122 168v44"/>
+    </g>
+    <circle cx="186" cy="186" r="50" fill="#F5A524" stroke="#1F5FD1" stroke-width="12"/>
+    <path d="M186 160v27l17 11" fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>`;
+  let svg;
+  if (p.get("what") === "logo") {
+    const w = LOGO_W * scale, h = 128 * scale;
+    const text = dark ? "#FFFFFF" : "#1B1F24";
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${LOGO_W} 128">
+      <g transform="scale(0.5)">${icon}</g>
+      <text x="152" y="88" font-family="Segoe UI, Inter, Roboto, Arial, sans-serif" font-weight="700" font-size="66" letter-spacing="-1" fill="${text}">Plug Manager</text>
+    </svg>`;
+  } else {
+    const s = 256 * scale;
+    svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 256 256">${icon}</svg>`;
+  }
+  document.body.innerHTML = svg;
+  // Report the word mark's real width so LOGO_W can be trimmed exactly.
+  const t = document.querySelector("text");
+  if (t) document.title = `textEnd ${Math.ceil(t.getBBox().x + t.getBBox().width)}`;
+</script>
+</body>
+</html>

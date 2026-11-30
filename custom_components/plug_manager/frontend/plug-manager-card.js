@@ -6,7 +6,7 @@
  * which serves this file and stores all settings.
  */
 (() => {
-  const CARD_VERSION = "0.3.0";
+  const CARD_VERSION = "0.3.1";
   const CARD_TAG = "plug-manager-card";
   if (customElements.get(CARD_TAG)) return;
 
@@ -1447,6 +1447,7 @@
     type: CARD_TAG,
     name: "Plug Manager",
     description: "Family-friendly plug card: switch, rename and schedule shared plugs, admins manage them behind the gear icon.",
+    preview: true,
     documentationURL: "https://github.com/ESDN83/ha-plug-manager",
   });
   console.info(`%c PLUG-MANAGER-CARD %c ${CARD_VERSION} `, "color:#fff;background:#1f5fd1;font-weight:700", "color:#1f5fd1");
