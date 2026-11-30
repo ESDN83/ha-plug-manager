@@ -131,6 +131,7 @@
     "sensor.coffee_machine_voltage": { hour: hourly((h, i) => 233 + wave(i, 2)), day: daily((i) => 233.2 + wave(i, 0.9)) },
     "sensor.coffee_machine_temperature": { hour: hourly((h, i) => 20.4 + (h > 6 && h < 22 ? 1.4 : 0) + wave(i, 0.3)), day: daily((i) => 22 - i * 0.08 + wave(i, 0.3)) },
     "sensor.garage_door_power": { hour: hourly(() => 6), day: daily((i) => 6 + wave(i, 0.1)) },
+    "sensor.electricity_price": { hour: hourly((h) => 0.24 + (h >= 17 && h <= 20 ? 0.14 : 0) - (h < 6 ? 0.06 : 0)), day: daily(() => 0.27) },
   };
 
   // ---------------- mocked hass ----------------
@@ -185,12 +186,15 @@
             return { energy_sources: [{ type: "grid", stat_energy_from: "sensor.grid_import", entity_energy_price: "sensor.electricity_price", number_energy_price: null }] };
           case "recorder/statistics_during_period": {
             const id = msg.statistic_ids[0];
+            if (id === "sensor.electricity_price" && params.get("pricestats") === "0") return {};
             const data = series[id] && series[id][msg.period];
             if (!data) return {};
             const start = Date.parse(msg.start_time);
+            const end = Date.parse(msg.end_time);
             const step = msg.period === "hour" ? 3600e3 : 864e5;
+            const n = Math.max(1, Math.floor((end - start) / step));
             const key = msg.types[0];
-            return { [id]: data.map((v, i) => ({ start: start + i * step, [key]: v })) };
+            return { [id]: Array.from({ length: n }, (_, i) => ({ start: start + i * step, [key]: data[i % data.length] })) };
           }
           case "history/history_during_period": return {};
           default: throw { code: "unknown_command", message: `Unknown command ${msg.type}` };
@@ -201,6 +205,7 @@
 
   function cardConfig() {
     const config = { type: "custom:plug-manager-card" };
+    if (shot && params.get("price") !== null) config.price = Number(params.get("price"));
     if (!shot) {
       const price = parseFloat(document.getElementById("price").value);
       if (isFinite(price)) config.price = price;

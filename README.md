@@ -96,11 +96,21 @@ and for every user.
 ### Electricity price and costs
 
 You usually don't need to set a price: the card takes it from the **Energy dashboard settings** of Home
-Assistant (Settings → Dashboards → Energy → Electricity grid). A fixed price is used as it is; a price sensor
-(e.g. from Tibber, Nord Pool or a tariff integration) is read live, so costs follow the current price.
-Units like `EUR/kWh`, `ct/kWh` and `EUR/MWh` are converted. Costs are an estimate: consumption × price,
-shown on the energy tile and in the consumption chart. Set `price` in the card to override it, or `price: 0`
-to hide costs.
+Assistant (Settings → Dashboards → Energy → Electricity grid). Costs are shown on the energy tile
+(“≈ … in 30 days”) and in the consumption chart (24 hours / 30 days).
+
+| Price in the Energy dashboard | How costs are calculated |
+|---|---|
+| Fixed price | consumption × price |
+| Price sensor (Tibber, Nord Pool, Octopus, EPEX, a template sensor, …) | hourly consumption × the mean price of the same hour, added up |
+| Price sensor without long-term statistics (e.g. an `input_number`) | consumption × current price, marked as an estimate |
+| `price:` set in the card | consumption × that price (`price: 0` hides costs) |
+
+The card stores nothing for this. It reads Home Assistant's **long-term statistics**, the hourly values Home
+Assistant keeps for every sensor with a `state_class` and never purges (unlike the raw history, which is
+deleted after 10 days by default). Plug energy sensors and common price sensors have them; give a template
+price sensor `state_class: measurement` to get exact costs. Units like `EUR/kWh`, `ct/kWh` and `EUR/MWh` are
+converted.
 
 ## Who may do what
 

@@ -6,7 +6,7 @@
  * which serves this file and stores all settings.
  */
 (() => {
-  const CARD_VERSION = "0.3.1";
+  const CARD_VERSION = "0.4.0";
   const CARD_TAG = "plug-manager-card";
   if (customElements.get(CARD_TAG)) return;
 
@@ -97,9 +97,11 @@
       not_loaded: "The Plug Manager integration is not set up. Add it under Settings → Devices & services.",
       footer: "Tap a plug for its name, times and consumption. Only what the plug supports is shown.",
       error: "Error: {msg}",
-      cost_entity: "Costs use the current electricity price from the Energy dashboard.",
-      cost_fixed: "Costs use the electricity price from the Energy dashboard.",
-      cost_card: "Costs use the price set in the card.",
+      cost_entity: "Costs per hour with the electricity price from the Energy dashboard.",
+      cost_estimate: "Estimated costs with the current electricity price (the price sensor has no long-term statistics).",
+      cost_fixed: "Costs with the fixed electricity price from the Energy dashboard.",
+      cost_card: "Costs with the price set in the card.",
+      cost_30d: "≈ {cost} in 30 days",
       room: "Room",
       no_room: "No room",
       other_rooms: "Other rooms",
@@ -190,9 +192,11 @@
       not_loaded: "Die Integration „Plug Manager“ ist nicht eingerichtet. Füge sie unter Einstellungen → Geräte & Dienste hinzu.",
       footer: "Auf eine Steckdose tippen: Name, Zeiten, Verbrauch. Es erscheint nur, was die jeweilige Steckdose kann.",
       error: "Fehler: {msg}",
-      cost_entity: "Kosten mit dem aktuellen Strompreis aus dem Energie-Dashboard.",
-      cost_fixed: "Kosten mit dem Strompreis aus dem Energie-Dashboard.",
+      cost_entity: "Kosten stundengenau mit dem Strompreis aus dem Energie-Dashboard.",
+      cost_estimate: "Kosten geschätzt mit dem aktuellen Strompreis (der Preis-Sensor hat keine Langzeit-Statistik).",
+      cost_fixed: "Kosten mit dem festen Strompreis aus dem Energie-Dashboard.",
       cost_card: "Kosten mit dem in der Karte eingestellten Preis.",
+      cost_30d: "≈ {cost} in 30 Tagen",
       room: "Raum",
       no_room: "Kein Raum",
       other_rooms: "Weitere Räume",
@@ -510,6 +514,7 @@
       this._charts = {};
       this._range = {};
       this._series = {};
+      this._costs = {};
       this._tracked = new Set();
       this._unsub = null;
       this._connecting = false;
@@ -569,6 +574,12 @@
         this._energyPrice = null;
       }
       if (this._energyPrice && this._energyPrice.entity) this._tracked.add(this._energyPrice.entity);
+      // A plug may have been opened before the price settings arrived.
+      const open = this._ui.expanded;
+      if (open) {
+        this._loadCost(open, "30d");
+        if ((this._charts[open] || []).includes("energy")) this._loadCost(open, this._range[open] || "24h");
+      }
       this._scheduleRender();
     }
 
@@ -679,31 +690,126 @@
       return null;
     }
 
-    // Price per kWh: the card option wins (0 hides costs), otherwise the Energy dashboard.
-    _price() {
+    // Where the electricity price comes from: the card option wins (0 hides costs),
+    // otherwise the Energy dashboard (a fixed price or a price sensor).
+    _priceSource() {
       const manual = this._config.price;
       if (manual !== undefined && manual !== null && manual !== "") {
         const value = Number(manual);
-        return isFinite(value) && value > 0 ? { value, source: "card" } : null;
+        return isFinite(value) && value > 0 ? { mode: "fixed", value, source: "card" } : null;
       }
       const energy = this._energyPrice;
       if (!energy) return null;
-      if (energy.number) return { value: energy.number, source: "fixed" };
-      const state = this._state(energy.entity);
-      const value = parseFloat(state && state.state);
-      if (!isFinite(value) || value <= 0) return null;
-      return { value: value * priceFactor(state.attributes.unit_of_measurement), source: "entity" };
+      if (energy.number) return { mode: "fixed", value: energy.number, source: "fixed" };
+      return { mode: "entity", entity: energy.entity, source: "entity" };
     }
 
-    _cost(kwh) {
-      const price = this._price();
-      if (!price || kwh === null || !isFinite(kwh)) return "";
+    // Current price per kWh; only used when a price sensor has no long-term statistics.
+    _currentPrice(source) {
+      if (!source) return null;
+      if (source.mode === "fixed") return source.value;
+      const state = this._state(source.entity);
+      const value = parseFloat(state && state.state);
+      return isFinite(value) ? value * priceFactor(state.attributes.unit_of_measurement) : null;
+    }
+
+    _money(amount) {
       const currency = this._config.currency || (this._hass.config && this._hass.config.currency) || "EUR";
       try {
-        return new Intl.NumberFormat(this._lang(), { style: "currency", currency }).format(kwh * price.value);
+        return new Intl.NumberFormat(this._lang(), { style: "currency", currency }).format(amount);
       } catch (err) {
-        return `${this._num(kwh * price.value, 2)} ${currency}`.trim();
+        return `${this._num(amount, 2)} ${currency}`.trim();
       }
+    }
+
+    async _stats(statisticId, start, end, period, types) {
+      const result = await this._hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        statistic_ids: [statisticId],
+        period,
+        types,
+      });
+      return (result && result[statisticId]) || [];
+    }
+
+    _costKey(plug, range) {
+      const source = this._priceSource();
+      const energy = plug && plug.related && plug.related.energy;
+      if (!source || !energy) return null;
+      return `${energy}|${range}|${source.mode}|${source.mode === "fixed" ? source.value : source.entity}`;
+    }
+
+    // Costs of a plug over 24 hours or 30 days. Nothing is stored by the card; it only
+    // reads the long-term statistics Home Assistant keeps anyway (never purged):
+    //  - fixed price: consumption x price
+    //  - price sensor: hourly consumption x mean price of the same hour
+    //  - price sensor without statistics: consumption x current price (an estimate)
+    async _loadCost(id, range) {
+      const plug = this._plug(id);
+      const key = this._costKey(plug, range);
+      if (!key) return;
+      const cached = this._costs[key];
+      if (cached && (cached.loading || Date.now() - cached.ts < 5 * 60 * 1000)) return;
+      this._costs[key] = { loading: true, ts: Date.now() };
+      const source = this._priceSource();
+      const energyId = plug.related.energy;
+      const toKwh = this._kwh(energyId, 1);
+      let result = null;
+      if (toKwh !== null) {
+        const end = new Date();
+        const start = new Date(end.getTime() - (range === "24h" ? 24 : 24 * 30) * 3600 * 1000);
+        const sumKwh = (rows) => rows.reduce((sum, row) => sum + (Number(row.change) || 0), 0) * toKwh;
+        try {
+          if (source.mode === "fixed") {
+            const rows = await this._stats(energyId, start, end, range === "24h" ? "hour" : "day", ["change"]);
+            result = { amount: sumKwh(rows) * source.value, exact: true };
+          } else {
+            const [rows, prices] = await Promise.all([
+              this._stats(energyId, start, end, "hour", ["change"]),
+              this._stats(source.entity, new Date(start.getTime() - 3600 * 1000), end, "hour", ["mean"]),
+            ]);
+            const factor = priceFactor(this._state(source.entity)?.attributes?.unit_of_measurement);
+            const byHour = new Map(
+              prices.filter((p) => typeof p.mean === "number").map((p) => [toMs(p.start), p.mean * factor])
+            );
+            if (byHour.size) {
+              const hours = [...byHour.keys()].sort((a, b) => a - b);
+              let amount = 0;
+              for (const row of rows) {
+                const t = toMs(row.start);
+                let price = byHour.get(t);
+                if (price === undefined) {
+                  // No price for this hour: use the closest earlier one (or the first one).
+                  let earlier = hours[0];
+                  for (const h of hours) {
+                    if (h <= t) earlier = h;
+                    else break;
+                  }
+                  price = byHour.get(earlier);
+                }
+                amount += (Number(row.change) || 0) * toKwh * price;
+              }
+              result = { amount, exact: true };
+            } else {
+              const current = this._currentPrice(source);
+              result = current !== null ? { amount: sumKwh(rows) * current, exact: false } : null;
+            }
+          }
+        } catch (err) {
+          result = null;
+        }
+      }
+      this._costs[key] = Object.assign({ loading: false, ts: Date.now() }, result || { none: true });
+      this._scheduleRender();
+    }
+
+    _costOf(plug, range) {
+      const key = this._costKey(plug, range);
+      const cost = key && this._costs[key];
+      if (!cost || cost.loading || cost.none || !isFinite(cost.amount)) return null;
+      return { text: this._money(cost.amount), exact: cost.exact };
     }
 
     _nextText(next) {
@@ -938,9 +1044,8 @@
           const sel = selected.includes(kind);
           let sub = "";
           if (kind === "energy") {
-            const number = parseFloat(this._state(related.energy)?.state);
-            const cost = isFinite(number) ? this._cost(this._kwh(related.energy, number)) : "";
-            if (cost) sub = `<span class="tile-sub">≈ ${esc(cost)}</span>`;
+            const cost = this._costOf(plug, "30d");
+            if (cost) sub = `<span class="tile-sub">${esc(this._t("cost_30d", { cost: cost.text }))}</span>`;
           }
           return `<button class="tile ${sel ? "sel" : ""}" aria-pressed="${sel ? "true" : "false"}" data-action="value" data-id="${id}" data-kind="${kind}">
             <span class="lbl">${esc(this._t(kind))}</span><span class="tile-val">${esc(this._fmtState(related[kind]))}</span>${sub}</button>`;
@@ -958,8 +1063,13 @@
         charts = `<div class="row"><div class="seg" role="group" aria-label="${esc(this._t("time_range"))}">${rangeButtons}</div></div>
           <div class="charts">${selected.filter((k) => related[k]).map((kind) => this._chartHtml(plug, kind, range)).join("")}</div>`;
       }
-      const price = related.energy ? this._price() : null;
-      const priceHint = price ? `<p class="muted small">${esc(this._t(`cost_${price.source}`))}</p>` : "";
+      let priceHint = "";
+      const source = related.energy ? this._priceSource() : null;
+      const cost30 = source ? this._costOf(plug, "30d") : null;
+      if (source && cost30) {
+        const hint = source.source === "entity" ? (cost30.exact ? "cost_entity" : "cost_estimate") : `cost_${source.source}`;
+        priceHint = `<p class="muted small">${esc(this._t(hint))}</p>`;
+      }
       return `<div class="sec" data-key="values"><div class="sec-head">${ICON.bolt}<h3>${esc(this._t("values"))}</h3></div><div class="tiles">${tiles}</div>${charts}${priceHint}</div>`;
     }
 
@@ -990,8 +1100,8 @@
               return `<rect class="bar" x="${(i * width + width * 0.15).toFixed(1)}" y="${(108 - h).toFixed(1)}" width="${(width * 0.7).toFixed(1)}" height="${h.toFixed(1)}" rx="1"></rect>`;
             })
             .join("");
-          const cost = this._cost(this._kwh(entityId, total));
-          stats = `<span>${esc(this._t("sum"))} ${esc(fmt(total))}${cost ? ` · ≈ ${esc(cost)}` : ""}</span><span>${esc(this._t("max"))} ${esc(fmt(max))}</span>`;
+          const cost = this._costOf(plug, range);
+          stats = `<span>${esc(this._t("sum"))} ${esc(fmt(total))}${cost ? ` · ≈ ${esc(cost.text)}` : ""}</span><span>${esc(this._t("max"))} ${esc(fmt(max))}</span>`;
           graphic = `<svg viewBox="0 0 320 110" preserveAspectRatio="none" role="img" aria-label="${esc(title)}">${bars}</svg>`;
         } else {
           const min = Math.min(...values);
@@ -1101,6 +1211,7 @@
         case "expand":
           this._ui.expanded = this._ui.expanded === id ? null : id;
           this._ui.editing = null;
+          if (this._ui.expanded) this._loadCost(id, "30d");
           break;
         case "switch":
           this._switch(id);
@@ -1152,6 +1263,7 @@
         case "range":
           this._range[id] = el.dataset.range;
           for (const kind of this._charts[id] || []) this._loadSeries(id, kind);
+          this._loadCost(id, el.dataset.range);
           break;
         case "restore":
           this._option(id, "restore", el.dataset.value);
@@ -1363,6 +1475,7 @@
       else {
         selected.add(kind);
         this._loadSeries(id, kind);
+        if (kind === "energy") this._loadCost(id, this._range[id] || "24h");
       }
       this._charts[id] = VALUE_KINDS.filter((k) => selected.has(k));
       this._scheduleRender();
