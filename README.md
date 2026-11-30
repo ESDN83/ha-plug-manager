@@ -1,7 +1,4 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="custom_components/plug_manager/brand/dark_logo@2x.png">
-  <img src="custom_components/plug_manager/brand/logo@2x.png" alt="Plug Manager" width="420">
-</picture>
+<img src="custom_components/plug_manager/brand/icon@2x.png" alt="Plug Manager icon" width="96">
 
 # Plug Manager for Home Assistant
 
@@ -25,7 +22,7 @@ door or the fridge by accident.
 Use the first button on Home Assistant 2026.11 or newer (built-in Marketplace), the second one with HACS on
 older versions. After the restart, the third button adds the integration.
 
-> Status: early version (0.1). Feedback and issues are welcome.
+> Status: early version. Feedback and issues are welcome.
 
 *Deutsche Kurzbeschreibung weiter unten.*
 
