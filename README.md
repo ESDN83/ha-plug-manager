@@ -1,5 +1,9 @@
 # Plug Manager for Home Assistant
 
+[![Validate](https://github.com/ESDN83/ha-plug-manager/actions/workflows/validate.yml/badge.svg)](https://github.com/ESDN83/ha-plug-manager/actions/workflows/validate.yml)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A family-friendly dashboard card for smart plugs, with a small integration behind it.
 
 Everyone in the household gets **one simple card**: switch a plug, give it a name, set the times it should
@@ -7,9 +11,28 @@ turn on and off, and look at its consumption. Admins open a settings view with t
 card and decide which plugs everyone can see and which ones are **locked**, so nobody switches off the garage
 door or the fridge by accident.
 
+**Install in two clicks:**
+
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=ESDN83&repository=ha-plug-manager&category=integration)
+[![Open your Home Assistant instance and open this repository inside HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ESDN83&repository=ha-plug-manager&category=integration)
+[![Open your Home Assistant instance and add the Plug Manager integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=plug_manager)
+
+Use the first button on Home Assistant 2026.11 or newer (built-in Marketplace), the second one with HACS on
+older versions. After the restart, the third button adds the integration.
+
 > Status: early version (0.1). Feedback and issues are welcome.
 
 *Deutsche Kurzbeschreibung weiter unten.*
+
+## Screenshots
+
+| Everyone: switch, rename, timer | Wide dashboards, dark theme | Admins: share and lock |
+|---|---|---|
+| <img src="docs/images/phone-user.png" alt="Phone view with an expanded plug showing the timer" width="260"> | <img src="docs/images/tablet-dark.png" alt="Tablet view in a dark theme with timer, values and history side by side" width="320"> | <img src="docs/images/phone-admin.png" alt="Admin view with visible and locked switches per plug" width="260"> |
+
+<img src="docs/images/desktop-values.png" alt="Desktop view: plugs in two columns, power history and consumption per hour side by side" width="900">
+
+*Screenshots use demo data.*
 
 ## Features
 
@@ -58,12 +81,21 @@ and continue with step 3 above.
 ```yaml
 type: custom:plug-manager-card
 title: Plugs          # optional, default "Plugs" / "Steckdosen"
-price: 0.30           # optional, price per kWh to show costs
-currency: EUR         # optional, default EUR
+price: 0.30           # optional, overrides the electricity price (0 hides costs)
+currency: EUR         # optional, default: the currency set in Home Assistant
 ```
 
 All other settings (shared, locked, timers) are stored by the integration and are the same on every device
 and for every user.
+
+### Electricity price and costs
+
+You usually don't need to set a price: the card takes it from the **Energy dashboard settings** of Home
+Assistant (Settings → Dashboards → Energy → Electricity grid). A fixed price is used as it is; a price sensor
+(e.g. from Tibber, Nord Pool or a tariff integration) is read live, so costs follow the current price.
+Units like `EUR/kWh`, `ct/kWh` and `EUR/MWh` are converted. Costs are an estimate: consumption × price,
+shown on the energy tile and in the consumption chart. Set `price` in the card to override it, or `price: 0`
+to hide costs.
 
 ## Who may do what
 
@@ -123,6 +155,10 @@ derselben Karte die Verwaltung: Steckdosen freigeben, ausblenden, **sperren** un
 (gesperrte Steckdose geht sofort wieder an, falls sie ausgeschaltet wird).
 
 Umbenennen ändert nur den angezeigten Namen, nie die Entitäts-ID – Automationen und Skripte laufen weiter.
+Den Strompreis für die Kostenanzeige übernimmt die Karte automatisch aus den Energie-Einstellungen von Home
+Assistant (fester Preis oder Preis-Sensor, z. B. Tibber); mit `price:` in der Karte lässt er sich überschreiben.
+
+<img src="docs/images/phone-german.png" alt="Kartenansicht auf Deutsch ohne Admin-Rechte" width="260">
 
 Installation: siehe oben (HACS → Benutzerdefinierte Repositories → Typ „Integration“, danach die Integration
 „Plug Manager“ hinzufügen und die Karte aufs Dashboard legen).

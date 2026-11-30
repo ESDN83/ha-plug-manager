@@ -6,7 +6,7 @@
  * which serves this file and stores all settings.
  */
 (() => {
-  const CARD_VERSION = "0.1.0";
+  const CARD_VERSION = "0.1.1";
   const CARD_TAG = "plug-manager-card";
   if (customElements.get(CARD_TAG)) return;
 
@@ -97,6 +97,9 @@
       not_loaded: "The Plug Manager integration is not set up. Add it under Settings → Devices & services.",
       footer: "Tap a plug for its name, times and consumption. Only what the plug supports is shown.",
       error: "Error: {msg}",
+      cost_entity: "Costs use the current electricity price from the Energy dashboard.",
+      cost_fixed: "Costs use the electricity price from the Energy dashboard.",
+      cost_card: "Costs use the price set in the card.",
     },
     de: {
       title: "Steckdosen",
@@ -181,6 +184,9 @@
       not_loaded: "Die Integration „Plug Manager“ ist nicht eingerichtet. Füge sie unter Einstellungen → Geräte & Dienste hinzu.",
       footer: "Auf eine Steckdose tippen: Name, Zeiten, Verbrauch. Es erscheint nur, was die jeweilige Steckdose kann.",
       error: "Fehler: {msg}",
+      cost_entity: "Kosten mit dem aktuellen Strompreis aus dem Energie-Dashboard.",
+      cost_fixed: "Kosten mit dem Strompreis aus dem Energie-Dashboard.",
+      cost_card: "Kosten mit dem in der Karte eingestellten Preis.",
     },
   };
 
@@ -223,6 +229,33 @@
   const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const toMs = (value) => (typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value));
   const newSlotId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+  // Electricity price from the Energy dashboard settings. Handles the flat grid entries
+  // of current Home Assistant versions and the older "flow_from" list.
+  function findGridPrice(prefs) {
+    const entries = [];
+    for (const source of (prefs && prefs.energy_sources) || []) {
+      if (source.type !== "grid") continue;
+      entries.push(source);
+      for (const flow of source.flow_from || []) entries.push(flow);
+    }
+    for (const entry of entries) {
+      if (entry.entity_energy_price) return { entity: entry.entity_energy_price };
+      if (typeof entry.number_energy_price === "number" && entry.number_energy_price > 0) {
+        return { number: entry.number_energy_price };
+      }
+    }
+    return null;
+  }
+
+  // Factor that turns a price sensor's unit into "currency per kWh".
+  function priceFactor(unit) {
+    const u = String(unit || "").toLowerCase().replace(/\s/g, "");
+    let factor = /^(ct|cent|cents|¢|p)\//.test(u) ? 0.01 : 1;
+    if (/\/mwh$/.test(u)) factor /= 1000;
+    else if (/\/wh$/.test(u)) factor *= 1000;
+    return factor;
+  }
   const errText = (err) => (err && (err.message || err.code)) || String(err);
   const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -512,10 +545,21 @@
 
     // ---------------- data ----------------
 
+    async _loadEnergyPrice() {
+      try {
+        this._energyPrice = findGridPrice(await this._hass.callWS({ type: "energy/get_prefs" }));
+      } catch (err) {
+        this._energyPrice = null;
+      }
+      if (this._energyPrice && this._energyPrice.entity) this._tracked.add(this._energyPrice.entity);
+      this._scheduleRender();
+    }
+
     async _connect() {
       this._connecting = true;
       try {
         await this._fetch();
+        if (this._energyPrice === undefined) this._loadEnergyPrice();
         this._unsub = this._hass.connection.subscribeMessage(() => this._fetchSoon(), {
           type: "plug_manager/subscribe",
         });
@@ -540,6 +584,7 @@
         tracked.add(plug.entity_id);
         for (const id of Object.values(plug.related || {})) tracked.add(id);
       }
+      if (this._energyPrice && this._energyPrice.entity) tracked.add(this._energyPrice.entity);
       this._tracked = tracked;
       this._scheduleRender();
     }
@@ -615,13 +660,30 @@
       return null;
     }
 
+    // Price per kWh: the card option wins (0 hides costs), otherwise the Energy dashboard.
+    _price() {
+      const manual = this._config.price;
+      if (manual !== undefined && manual !== null && manual !== "") {
+        const value = Number(manual);
+        return isFinite(value) && value > 0 ? { value, source: "card" } : null;
+      }
+      const energy = this._energyPrice;
+      if (!energy) return null;
+      if (energy.number) return { value: energy.number, source: "fixed" };
+      const state = this._state(energy.entity);
+      const value = parseFloat(state && state.state);
+      if (!isFinite(value) || value <= 0) return null;
+      return { value: value * priceFactor(state.attributes.unit_of_measurement), source: "entity" };
+    }
+
     _cost(kwh) {
-      const price = Number(this._config.price);
+      const price = this._price();
       if (!price || kwh === null || !isFinite(kwh)) return "";
+      const currency = this._config.currency || (this._hass.config && this._hass.config.currency) || "EUR";
       try {
-        return new Intl.NumberFormat(this._lang(), { style: "currency", currency: this._config.currency || "EUR" }).format(kwh * price);
+        return new Intl.NumberFormat(this._lang(), { style: "currency", currency }).format(kwh * price.value);
       } catch (err) {
-        return `${this._num(kwh * price, 2)} ${this._config.currency || ""}`.trim();
+        return `${this._num(kwh * price.value, 2)} ${currency}`.trim();
       }
     }
 
@@ -842,7 +904,9 @@
         charts = `<div class="row"><div class="seg" role="group" aria-label="${esc(this._t("time_range"))}">${rangeButtons}</div></div>
           <div class="charts">${selected.filter((k) => related[k]).map((kind) => this._chartHtml(plug, kind, range)).join("")}</div>`;
       }
-      return `<div class="sec" data-key="values"><div class="sec-head">${ICON.bolt}<h3>${esc(this._t("values"))}</h3></div><div class="tiles">${tiles}</div>${charts}</div>`;
+      const price = related.energy ? this._price() : null;
+      const priceHint = price ? `<p class="muted small">${esc(this._t(`cost_${price.source}`))}</p>` : "";
+      return `<div class="sec" data-key="values"><div class="sec-head">${ICON.bolt}<h3>${esc(this._t("values"))}</h3></div><div class="tiles">${tiles}</div>${charts}${priceHint}</div>`;
     }
 
     _chartHtml(plug, kind, range) {
@@ -868,6 +932,7 @@
           const bars = values
             .map((v, i) => {
               const h = max > 0 ? (Math.max(v, 0) / max) * 100 : 0;
+              if (h < 0.5) return "";
               return `<rect class="bar" x="${(i * width + width * 0.15).toFixed(1)}" y="${(108 - h).toFixed(1)}" width="${(width * 0.7).toFixed(1)}" height="${h.toFixed(1)}" rx="1"></rect>`;
             })
             .join("");

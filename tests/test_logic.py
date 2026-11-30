@@ -138,6 +138,22 @@ class DiscoveryTest(unittest.TestCase):
         self.assertFalse(logic.is_candidate("switch", "zha", False, None, "a4:c1-1-network_led"))
         self.assertFalse(logic.is_candidate("light", "zha", False, None, ""))
 
+    def test_keep_candidate(self):
+        # Plug ecosystems are always kept.
+        self.assertTrue(logic.keep_candidate("zha", None, True, 4, False))
+        self.assertTrue(logic.keep_candidate("fritzbox", None, False, 1, True))
+        # Outlets are always kept.
+        self.assertTrue(logic.keep_candidate("mqtt", "outlet", True, 4, False))
+        # Zigbee2MQTT plug: single main switch with metering.
+        self.assertTrue(logic.keep_candidate("mqtt", None, False, 1, True))
+        # Single relay without metering but as main entity.
+        self.assertTrue(logic.keep_candidate("esphome", None, False, 1, False))
+        # Air conditioner modes, bridge settings, multi-switch ESPHome boards.
+        self.assertFalse(logic.keep_candidate("mqtt", None, True, 8, True))
+        self.assertFalse(logic.keep_candidate("mqtt", None, True, 1, False))
+        self.assertFalse(logic.keep_candidate("esphome", None, True, 3, False))
+        self.assertFalse(logic.keep_candidate("localtuya", None, True, 5, False))
+
     def test_classify(self):
         self.assertEqual(logic.classify("sensor", "power"), "power")
         self.assertEqual(logic.classify("sensor", "energy"), "energy")

@@ -179,17 +179,31 @@ class PlugManager:
 
         found: list[dict[str, Any]] = []
         for device_id, entries in by_device.items():
-            switches = [entry for entry in entries if _is_candidate(entry)]
-            if not switches:
+            candidates = [entry for entry in entries if _is_candidate(entry)]
+            if not candidates:
                 continue
-            switch_ids = {entry.id for entry in switches}
+            candidate_ids = {entry.id for entry in candidates}
             others: dict[str, tuple[str, er.RegistryEntry]] = {}
             for entry in entries:
-                if entry.id in switch_ids:
+                if entry.id in candidate_ids:
                     continue
                 kind = logic.classify(entry.domain, _device_class(entry), _hints(entry))
                 if kind:
                     others[entry.id] = (kind, entry)
+            has_metering = any(kind in logic.METERING_KINDS for kind, _ in others.values())
+            switches = [
+                entry
+                for entry in candidates
+                if logic.keep_candidate(
+                    entry.platform,
+                    _device_class(entry),
+                    entry.original_name is not None,
+                    len(candidates),
+                    has_metering,
+                )
+            ]
+            if not switches:
+                continue
             assignment = logic.assign_related(
                 {entry.id: entry.unique_id for entry in switches},
                 {key: value[1].unique_id for key, value in others.items()},
@@ -283,7 +297,9 @@ class PlugManager:
     def is_plug(self, plug_id: str) -> bool:
         """Return True if the id belongs to a plug that Plug Manager can see."""
         entry = er.async_get(self.hass).async_get(plug_id)
-        return entry is not None and entry.disabled_by is None and _is_candidate(entry)
+        if entry is None or entry.disabled_by is not None or not _is_candidate(entry):
+            return False
+        return self._async_find(plug_id) is not None
 
     @callback
     def can_control(self, plug_id: str, is_admin: bool) -> bool:

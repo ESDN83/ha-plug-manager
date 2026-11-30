@@ -50,6 +50,26 @@ PLUG_PLATFORMS = frozenset(
     }
 )
 
+# Integrations that expose all kinds of switches (modes, relays, bridge settings).
+# Their switches only count as plugs if the device clearly looks like one.
+GENERIC_PLATFORMS = frozenset(
+    {
+        "deconz",
+        "esphome",
+        "homekit_controller",
+        "homematicip_cloud",
+        "localtuya",
+        "mqtt",
+        "smartthings",
+        "tuya",
+        "tuya_local",
+        "xiaomi_miio",
+        "zwave_js",
+    }
+)
+
+METERING_KINDS = frozenset({"power", "energy"})
+
 SENSOR_KINDS = {
     "power": "power",
     "energy": "energy",
@@ -92,6 +112,25 @@ def is_candidate(
     if hints and LED_RE.search(hints):
         return False
     return device_class == "outlet" or platform in PLUG_PLATFORMS
+
+
+def keep_candidate(
+    platform: str,
+    device_class: str | None,
+    has_own_name: bool,
+    switches_on_device: int,
+    device_has_metering: bool,
+) -> bool:
+    """Device-level second check for switches of generic integrations.
+
+    Plug ecosystems (ZHA, Matter, FRITZ!, Shelly, …) and outlets are always kept.
+    For generic integrations (MQTT, ESPHome, Tuya, …) a switch only counts as a plug
+    if it is the only switch of its device and the device measures power/energy or
+    the switch is the device's main entity (it has no name of its own).
+    """
+    if device_class == "outlet" or platform not in GENERIC_PLATFORMS:
+        return True
+    return switches_on_device == 1 and (device_has_metering or not has_own_name)
 
 
 def classify(domain: str, device_class: str | None, hints: str = "") -> str | None:
