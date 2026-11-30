@@ -13,14 +13,13 @@ turn on and off, and look at its consumption. Admins open a settings view with t
 card and decide which plugs everyone can see and which ones are **locked**, so nobody switches off the garage
 door or the fridge by accident.
 
-**Install in two clicks:**
+**Install:**
 
-[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=ESDN83&repository=ha-plug-manager&category=integration)
-[![Open your Home Assistant instance and open this repository inside HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ESDN83&repository=ha-plug-manager&category=integration)
-[![Open your Home Assistant instance and add the Plug Manager integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=plug_manager)
+[![Open your Home Assistant instance and open Plug Manager in the Marketplace or HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ESDN83&repository=ha-plug-manager&category=integration)
 
-Use the first button on Home Assistant 2026.11 or newer (built-in Marketplace), the second one with HACS on
-older versions. After the restart, the third button adds the integration.
+The button opens Plug Manager in the Marketplace (Home Assistant 2026.11 or newer) or in HACS on older
+versions. Install it, restart Home Assistant and set up the integration when the Marketplace offers it (or under
+Settings → Devices & services → Add integration → Plug Manager).
 
 > Status: early version. Feedback and issues are welcome.
 
@@ -65,10 +64,11 @@ Sensors and settings of the same device are matched automatically, also on power
 
 ## Installation
 
-### HACS (custom repository)
+### Marketplace or HACS
 
-1. In HACS open the menu (⋮) → **Custom repositories**, add `https://github.com/ESDN83/ha-plug-manager`
-   with the type **Integration**.
+1. Use the **Install** button above. Without it, add `https://github.com/ESDN83/ha-plug-manager` as a
+   custom repository of the type **Integration** (Marketplace: Settings → Marketplace → ⋮; HACS: ⋮ →
+   Custom repositories).
 2. Install **Plug Manager** and restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration** and add **Plug Manager**.
 4. Edit a dashboard, add the card **Plug Manager** (or `type: custom:plug-manager-card`).
