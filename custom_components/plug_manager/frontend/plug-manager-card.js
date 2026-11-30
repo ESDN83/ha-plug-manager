@@ -715,8 +715,15 @@
     }
 
     _subText(plug) {
-      const model = [plug.manufacturer, plug.model].filter(Boolean).join(" ");
-      return [PLATFORM_LABELS[plug.platform] || plug.platform, model, plug.area].filter(Boolean).join(" · ");
+      const platform = PLATFORM_LABELS[plug.platform] || plug.platform || "";
+      const maker = plug.manufacturer || "";
+      let model = plug.model || "";
+      // "Shelly" + "Shelly Power Strip" -> "Shelly Power Strip"
+      if (maker && model.toLowerCase().startsWith(maker.toLowerCase())) model = model.slice(maker.length).trim();
+      let device = [maker, model].filter(Boolean).join(" ");
+      // The integration already names the maker (Shelly · Power Strip 4 Gen4)
+      if (maker && platform.toLowerCase() === maker.toLowerCase()) device = model || "";
+      return [platform, device, plug.area].filter(Boolean).join(" · ");
     }
 
     // ---------------- rendering ----------------
