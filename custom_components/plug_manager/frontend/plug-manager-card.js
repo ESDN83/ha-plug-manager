@@ -6,7 +6,7 @@
  * which serves this file and stores all settings.
  */
 (() => {
-  const CARD_VERSION = "0.4.1";
+  const CARD_VERSION = "0.4.2";
   const CARD_TAG = "plug-manager-card";
   if (customElements.get(CARD_TAG)) return;
 
@@ -1554,6 +1554,25 @@
     }
   }
 
+  // Integrations whose switches are plugs (mirrors the integration's discovery).
+  const PLUG_PLATFORMS = new Set([
+    "zha", "matter", "fritzbox", "shelly", "tasmota", "tplink", "tapo", "hue", "tradfri", "switchbot",
+    "sonoff", "mystrom", "wemo", "meross_lan", "meross_cloud", "xiaomi_miio", "mqtt", "zwave_js",
+  ]);
+
+  // Suggest the card in the "add to dashboard by entity" dialog (Home Assistant 2026.6+)
+  // for Plug Manager itself and for entities that look like plugs.
+  function getEntitySuggestion(hass, entityId) {
+    const suggestion = { config: { type: `custom:${CARD_TAG}` } };
+    if (entityId === "update.plug_manager") return suggestion;
+    if (!entityId.startsWith("switch.")) return null;
+    const entry = hass && hass.entities && hass.entities[entityId];
+    if (!entry || entry.entity_category) return null;
+    const state = hass.states && hass.states[entityId];
+    const outlet = state && state.attributes && state.attributes.device_class === "outlet";
+    return outlet || PLUG_PLATFORMS.has(entry.platform) ? suggestion : null;
+  }
+
   customElements.define(CARD_TAG, PlugManagerCard);
   window.customCards = window.customCards || [];
   window.customCards.push({
@@ -1562,6 +1581,7 @@
     description: "Family-friendly plug card: switch, rename and schedule shared plugs, admins manage them behind the gear icon.",
     preview: true,
     documentationURL: "https://github.com/ESDN83/ha-plug-manager",
+    getEntitySuggestion,
   });
   console.info(`%c PLUG-MANAGER-CARD %c ${CARD_VERSION} `, "color:#fff;background:#1f5fd1;font-weight:700", "color:#1f5fd1");
 })();
