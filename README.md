@@ -74,7 +74,10 @@ Sensors and settings of the same device are matched automatically, also on power
 4. Edit a dashboard, add the card **Plug Manager** (or `type: custom:plug-manager-card`).
 5. Open the card's settings with the gear icon and share the plugs everyone should see.
 
-The integration serves the card itself and loads it on every dashboard – no extra resource needed.
+The integration serves the card itself and loads it on every dashboard – no extra resource needed. It is
+served with `Cache-Control: no-cache`, so after an update browsers and the companion apps pick up the new
+card on the next page load, without clearing any cache. Updates that change only the card don't need a
+restart of Home Assistant.
 
 ### Manual
 
