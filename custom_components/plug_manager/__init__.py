@@ -12,21 +12,22 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from . import websocket
-from .const import CARD_FILE, DATA_FRONTEND, DATA_WEBSOCKET, DOMAIN, URL_BASE, VERSION
+from .const import CARD_FILE, CARD_URL, DATA_FRONTEND, DATA_WEBSOCKET, DOMAIN, VERSION
 from .manager import PlugManager
 
 CARD_PATH = Path(__file__).parent / "frontend" / CARD_FILE
 
 
 class PlugManagerCardView(HomeAssistantView):
-    """Serve the card so browsers and the companion apps always check for a newer version.
+    """Serve the card so browsers and the companion apps always get the current version.
 
-    "no-cache" means "revalidate before use": an unchanged file costs a tiny 304
-    response, an updated file (e.g. after a Marketplace update) is loaded at once,
-    without restarting Home Assistant or clearing the app's cache.
+    The URL lives under /api/: Home Assistant's service worker always fetches /api/
+    from the network, while it serves other files from its own cache first. Together
+    with "no-cache" (revalidate before use) an updated card – e.g. after a Marketplace
+    update – is loaded right away, without a restart or clearing any cache.
     """
 
-    url = f"{URL_BASE}/{CARD_FILE}"
+    url = CARD_URL
     name = "plug_manager:card"
     requires_auth = False  # loaded by the frontend as a module script, like other static files
 
@@ -65,5 +66,5 @@ def _register_frontend(hass: HomeAssistant) -> None:
     if hass.data.get(DATA_FRONTEND):
         return
     hass.http.register_view(PlugManagerCardView())
-    add_extra_js_url(hass, f"{URL_BASE}/{CARD_FILE}?v={VERSION}")
+    add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
     hass.data[DATA_FRONTEND] = True
