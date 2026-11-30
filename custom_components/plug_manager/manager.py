@@ -1,0 +1,481 @@
+"""Core of Plug Manager: settings store, plug discovery, timer and protection."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import defaultdict, deque
+from copy import deepcopy
+from datetime import datetime
+import logging
+from typing import Any, Callable
+
+from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_change,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import logic
+from .const import GUARD_DELAY, STORAGE_KEY, STORAGE_VERSION, VERSION
+
+_LOGGER = logging.getLogger(__name__)
+
+GUARD_TEXT = {
+    "en": "“{name}” was switched off although it is protected. Plug Manager switched it back on.",
+    "de": "„{name}“ wurde ausgeschaltet, obwohl die Steckdose geschützt ist. "
+    "Plug Manager hat sie wieder eingeschaltet.",
+}
+
+
+def _default_conf() -> dict[str, Any]:
+    return {
+        "known": False,
+        "visible": False,
+        "locked": False,
+        "guard": False,
+        "schedule": logic.default_schedule(),
+    }
+
+
+def _hints(entry: er.RegistryEntry) -> str:
+    return " ".join(str(part) for part in (entry.translation_key, entry.unique_id) if part)
+
+
+def _device_class(entry: er.RegistryEntry) -> str | None:
+    return entry.device_class or entry.original_device_class
+
+
+def _is_candidate(entry: er.RegistryEntry) -> bool:
+    return logic.is_candidate(
+        entry.domain,
+        entry.platform,
+        entry.entity_category is not None,
+        _device_class(entry),
+        _hints(entry),
+    )
+
+
+class PlugManager:
+    """Keeps the per-plug settings and runs timers and protection."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._conf: dict[str, dict[str, Any]] = {}
+        self._listeners: set[Callable[[], None]] = set()
+        self._unsubs: list[CALLBACK_TYPE] = []
+        self._guard_unsub: CALLBACK_TYPE | None = None
+        self._notify_unsub: CALLBACK_TYPE | None = None
+        self._own_contexts: deque[str] = deque(maxlen=200)
+
+    # ------------------------------------------------------------------
+    # Lifecycle and storage
+    # ------------------------------------------------------------------
+
+    async def async_load(self) -> None:
+        """Load the stored settings."""
+        data = await self._store.async_load() or {}
+        for plug_id, stored in (data.get("plugs") or {}).items():
+            conf = _default_conf()
+            conf.update({k: v for k, v in stored.items() if k in conf})
+            try:
+                conf["schedule"] = logic.validate_schedule(conf["schedule"])
+            except ValueError:
+                _LOGGER.warning("Ignoring invalid stored schedule for %s", plug_id)
+                conf["schedule"] = logic.default_schedule()
+            self._conf[plug_id] = conf
+
+    @callback
+    def async_start(self) -> None:
+        """Start the timer, the protection and the registry listeners."""
+        self._unsubs.append(async_track_time_change(self.hass, self._async_tick, second=0))
+        self._unsubs.append(
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._async_registry_updated
+            )
+        )
+        self._unsubs.append(
+            self.hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._async_registry_updated
+            )
+        )
+        self._async_update_guard()
+
+    async def async_stop(self) -> None:
+        """Stop everything and write pending changes."""
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        if self._guard_unsub:
+            self._guard_unsub()
+            self._guard_unsub = None
+        if self._notify_unsub:
+            self._notify_unsub()
+            self._notify_unsub = None
+        await self._store.async_save(self._data_to_save())
+
+    def _data_to_save(self) -> dict[str, Any]:
+        return {"plugs": deepcopy(self._conf)}
+
+    @callback
+    def _async_save(self) -> None:
+        self._store.async_delay_save(self._data_to_save, 1)
+
+    # ------------------------------------------------------------------
+    # Change notifications for the card
+    # ------------------------------------------------------------------
+
+    @callback
+    def async_add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+        """Call ``listener`` whenever the plug list may have changed."""
+        self._listeners.add(listener)
+
+        @callback
+        def remove() -> None:
+            self._listeners.discard(listener)
+
+        return remove
+
+    @callback
+    def _async_notify(self) -> None:
+        if self._notify_unsub is not None:
+            return
+
+        @callback
+        def fire(_now: datetime) -> None:
+            self._notify_unsub = None
+            for listener in list(self._listeners):
+                listener()
+
+        self._notify_unsub = async_call_later(self.hass, 0.5, fire)
+
+    @callback
+    def _async_registry_updated(self, _event: Event) -> None:
+        self._async_update_guard()
+        self._async_notify()
+
+    # ------------------------------------------------------------------
+    # Discovery
+    # ------------------------------------------------------------------
+
+    @callback
+    def _async_scan(self) -> list[dict[str, Any]]:
+        """Find all plug-like switches together with their related entities."""
+        ent_reg = er.async_get(self.hass)
+        dev_reg = dr.async_get(self.hass)
+        by_device: dict[str, list[er.RegistryEntry]] = defaultdict(list)
+        for entry in ent_reg.entities.values():
+            if entry.device_id and entry.disabled_by is None:
+                by_device[entry.device_id].append(entry)
+
+        found: list[dict[str, Any]] = []
+        for device_id, entries in by_device.items():
+            switches = [entry for entry in entries if _is_candidate(entry)]
+            if not switches:
+                continue
+            switch_ids = {entry.id for entry in switches}
+            others: dict[str, tuple[str, er.RegistryEntry]] = {}
+            for entry in entries:
+                if entry.id in switch_ids:
+                    continue
+                kind = logic.classify(entry.domain, _device_class(entry), _hints(entry))
+                if kind:
+                    others[entry.id] = (kind, entry)
+            assignment = logic.assign_related(
+                {entry.id: entry.unique_id for entry in switches},
+                {key: value[1].unique_id for key, value in others.items()},
+            )
+            device = dev_reg.async_get(device_id)
+            for switch in switches:
+                related: dict[str, str] = {}
+                priority: dict[str, int] = {}
+                for other_id in assignment.get(switch.id, []):
+                    kind, other = others[other_id]
+                    score = logic.related_priority(kind, _hints(other))
+                    if kind not in related or score > priority[kind]:
+                        related[kind] = other.entity_id
+                        priority[kind] = score
+                found.append(
+                    {
+                        "entry": switch,
+                        "device": device,
+                        "related": related,
+                        "single": len(switches) == 1,
+                    }
+                )
+        return found
+
+    @callback
+    def _async_find(self, plug_id: str) -> dict[str, Any] | None:
+        for item in self._async_scan():
+            if item["entry"].id == plug_id:
+                return item
+        return None
+
+    def _display_name(self, entry: er.RegistryEntry, device: dr.DeviceEntry | None) -> str:
+        if entry.name:
+            return entry.name
+        device_name = (device.name_by_user or device.name) if device else None
+        if entry.original_name is None and device_name:
+            return device_name
+        state = self.hass.states.get(entry.entity_id)
+        if state is not None and state.attributes.get("friendly_name"):
+            return str(state.attributes["friendly_name"])
+        if device_name and entry.original_name:
+            return f"{device_name} {entry.original_name}"
+        return entry.original_name or entry.entity_id
+
+    def _describe(self, item: dict[str, Any], now: datetime) -> dict[str, Any]:
+        entry: er.RegistryEntry = item["entry"]
+        device: dr.DeviceEntry | None = item["device"]
+        conf = self._conf.get(entry.id) or _default_conf()
+        area_id = entry.area_id or (device.area_id if device else None)
+        area_name = None
+        if area_id and (area := ar.async_get(self.hass).async_get_area(area_id)):
+            area_name = area.name
+        restore_options: dict[str, str] = {}
+        if restore_id := item["related"].get("restore"):
+            if state := self.hass.states.get(restore_id):
+                restore_options = logic.map_restore_options(state.attributes.get("options") or [])
+        return {
+            "id": entry.id,
+            "entity_id": entry.entity_id,
+            "name": self._display_name(entry, device),
+            "platform": entry.platform,
+            "manufacturer": device.manufacturer if device else None,
+            "model": device.model if device else None,
+            "area": area_name,
+            "known": conf["known"],
+            "is_new": not conf["known"],
+            "visible": conf["visible"],
+            "locked": conf["locked"],
+            "guard": conf["guard"],
+            "related": item["related"],
+            "restore_options": restore_options,
+            "schedule": conf["schedule"],
+            "next": logic.next_action(conf["schedule"], now),
+        }
+
+    @callback
+    def async_list(self, is_admin: bool) -> dict[str, Any]:
+        """Return the plugs for the card. Users without admin rights only get shared plugs."""
+        now = dt_util.now().replace(tzinfo=None)
+        plugs = [self._describe(item, now) for item in self._async_scan()]
+        if not is_admin:
+            plugs = [plug for plug in plugs if plug["known"] and plug["visible"]]
+        plugs.sort(key=lambda plug: plug["name"].casefold())
+        return {"is_admin": is_admin, "version": VERSION, "plugs": plugs}
+
+    # ------------------------------------------------------------------
+    # Permissions
+    # ------------------------------------------------------------------
+
+    @callback
+    def is_plug(self, plug_id: str) -> bool:
+        """Return True if the id belongs to a plug that Plug Manager can see."""
+        entry = er.async_get(self.hass).async_get(plug_id)
+        return entry is not None and entry.disabled_by is None and _is_candidate(entry)
+
+    @callback
+    def can_control(self, plug_id: str, is_admin: bool) -> bool:
+        """Users without admin rights may only use shared plugs that are not locked."""
+        if is_admin:
+            return True
+        conf = self._conf.get(plug_id)
+        return bool(conf and conf["known"] and conf["visible"] and not conf["locked"])
+
+    # ------------------------------------------------------------------
+    # Changes
+    # ------------------------------------------------------------------
+
+    @callback
+    def async_configure(self, plug_id: str, changes: dict[str, bool]) -> None:
+        """Change visible/locked/guard/known (admins only, checked by the caller)."""
+        conf = self._conf.setdefault(plug_id, _default_conf())
+        for key in ("visible", "locked", "guard", "known"):
+            if key in changes:
+                conf[key] = bool(changes[key])
+        conf["known"] = True if "known" not in changes else conf["known"]
+        if not conf["locked"]:
+            conf["guard"] = False
+        self._async_save()
+        self._async_update_guard()
+        self._async_notify()
+
+    @callback
+    def async_set_schedule(self, plug_id: str, schedule: Any) -> None:
+        """Store a new schedule. Raises ValueError for invalid input."""
+        validated = logic.validate_schedule(schedule)
+        conf = self._conf.setdefault(plug_id, _default_conf())
+        conf["schedule"] = validated
+        self._async_save()
+        self._async_notify()
+
+    @callback
+    def async_rename(self, plug_id: str, name: str) -> None:
+        """Rename a plug. Only the displayed name changes, never the entity ID.
+
+        A device with a single plug is renamed as a whole (its sensors follow),
+        a plug on a power strip gets its own entity name.
+        """
+        name = name.strip()
+        if not name:
+            raise ValueError("name must not be empty")
+        item = self._async_find(plug_id)
+        if item is None:
+            raise HomeAssistantError("plug not found")
+        entry: er.RegistryEntry = item["entry"]
+        device: dr.DeviceEntry | None = item["device"]
+        if item["single"] and device is not None and entry.name is None and entry.original_name is None:
+            dr.async_get(self.hass).async_update_device(device.id, name_by_user=name)
+        else:
+            er.async_get(self.hass).async_update_entity(entry.entity_id, name=name)
+        self._async_notify()
+
+    async def async_switch(self, plug_id: str, turn_on: bool, context: Context) -> None:
+        """Switch a plug on or off."""
+        entry = er.async_get(self.hass).async_get(plug_id)
+        if entry is None:
+            raise HomeAssistantError("plug not found")
+        await self._async_call_switch(entry.entity_id, turn_on, context, raise_errors=True)
+
+    async def async_set_option(
+        self, plug_id: str, option: str, value: Any, context: Context
+    ) -> None:
+        """Set the power-on behaviour or the LED of a plug."""
+        item = self._async_find(plug_id)
+        if item is None:
+            raise HomeAssistantError("plug not found")
+        related = item["related"]
+        if option == "restore":
+            entity_id = related.get("restore")
+            state = self.hass.states.get(entity_id) if entity_id else None
+            if state is None:
+                raise HomeAssistantError("this plug has no power-on setting")
+            mapping = logic.map_restore_options(state.attributes.get("options") or [])
+            if value not in mapping:
+                raise ValueError(f"unsupported value: {value}")
+            await self.hass.services.async_call(
+                "select",
+                "select_option",
+                {"entity_id": entity_id, "option": mapping[value]},
+                blocking=True,
+                context=context,
+            )
+        elif option == "led":
+            entity_id = related.get("led")
+            if not entity_id:
+                raise HomeAssistantError("this plug has no LED setting")
+            await self.hass.services.async_call(
+                "switch",
+                "turn_on" if value else "turn_off",
+                {"entity_id": entity_id},
+                blocking=True,
+                context=context,
+            )
+        else:
+            raise ValueError(f"unknown option: {option}")
+
+    async def _async_call_switch(
+        self, entity_id: str, turn_on: bool, context: Context, raise_errors: bool = False
+    ) -> None:
+        try:
+            await self.hass.services.async_call(
+                "switch",
+                "turn_on" if turn_on else "turn_off",
+                {"entity_id": entity_id},
+                blocking=True,
+                context=context,
+            )
+        except HomeAssistantError:
+            if raise_errors:
+                raise
+            _LOGGER.exception("Could not switch %s", entity_id)
+
+    # ------------------------------------------------------------------
+    # Timer
+    # ------------------------------------------------------------------
+
+    @callback
+    def _async_tick(self, now: datetime) -> None:
+        local = dt_util.as_local(now)
+        hhmm = local.strftime("%H:%M")
+        today = local.date()
+        ent_reg = er.async_get(self.hass)
+        fired = False
+        for plug_id, conf in self._conf.items():
+            actions = logic.actions_at(conf["schedule"], today, hhmm)
+            if not actions:
+                continue
+            entry = ent_reg.async_get(plug_id)
+            if entry is None or entry.disabled_by is not None:
+                continue
+            context = Context()
+            self._own_contexts.append(context.id)
+            _LOGGER.debug("Timer: switching %s %s", entry.entity_id, actions[-1])
+            self.hass.async_create_task(
+                self._async_call_switch(entry.entity_id, actions[-1] == "on", context)
+            )
+            fired = True
+        if fired:
+            self._async_notify()
+
+    # ------------------------------------------------------------------
+    # Protection ("switch back on if it goes off")
+    # ------------------------------------------------------------------
+
+    @callback
+    def _async_update_guard(self) -> None:
+        if self._guard_unsub:
+            self._guard_unsub()
+            self._guard_unsub = None
+        ent_reg = er.async_get(self.hass)
+        entity_ids = []
+        for plug_id, conf in self._conf.items():
+            if conf["locked"] and conf["guard"]:
+                entry = ent_reg.async_get(plug_id)
+                if entry is not None:
+                    entity_ids.append(entry.entity_id)
+        if entity_ids:
+            self._guard_unsub = async_track_state_change_event(
+                self.hass, entity_ids, self._async_guard_event
+            )
+
+    @callback
+    def _async_guard_event(self, event: Event) -> None:
+        old = event.data.get("old_state")
+        new = event.data.get("new_state")
+        if old is None or new is None or old.state != "on" or new.state != "off":
+            return
+        if new.context.id in self._own_contexts:
+            return
+        self.hass.async_create_task(self._async_restore(new.entity_id, new.name))
+
+    async def _async_restore(self, entity_id: str, name: str) -> None:
+        await asyncio.sleep(GUARD_DELAY)
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state != "off":
+            return
+        _LOGGER.warning("Protected plug %s was switched off, switching it back on", entity_id)
+        context = Context()
+        self._own_contexts.append(context.id)
+        await self._async_call_switch(entity_id, True, context)
+        language = "de" if (self.hass.config.language or "").startswith("de") else "en"
+        await self.hass.services.async_call(
+            "persistent_notification",
+            "create",
+            {
+                "title": "Plug Manager",
+                "message": GUARD_TEXT[language].format(name=name),
+                "notification_id": f"plug_manager_guard_{entity_id}",
+            },
+        )

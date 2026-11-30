@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plug Manager card – dev harness</title>
+<style>
+  body { margin: 0; padding: 24px; background: #eef0f3; font-family: Roboto, system-ui, sans-serif; color: #1b1f24; }
+  body.dark { background: #111418; color: #e6e8eb;
+    --primary-text-color: #e6e8eb; --secondary-text-color: #a3abb5; --card-background-color: #1c2026;
+    --secondary-background-color: #262b32; --divider-color: rgba(255,255,255,.14); --primary-color: #5c9bff; }
+  ha-card { display: block; background: var(--card-background-color, #fff); border-radius: 12px; border: 1px solid var(--divider-color, #dde1e7); }
+  .controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 20px; }
+  .frames { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  .frame { display: flex; flex-direction: column; gap: 6px; }
+  .frame > span { font-size: 12px; color: #5b6470; }
+</style>
+</head>
+<body>
+<h1 style="margin:0 0 12px;font-size:20px">Plug Manager card – dev harness (mocked Home Assistant)</h1>
+<div class="controls">
+  <label><input type="checkbox" id="admin" checked> Admin user</label>
+  <label><input type="checkbox" id="german" checked> German</label>
+  <label><input type="checkbox" id="dark"> Dark theme</label>
+  <label>Price per kWh <input id="price" type="number" step="0.01" value="0.30" style="width:70px"></label>
+</div>
+<div class="frames">
+  <div class="frame"><span>Phone · 390 px</span><div style="width:390px"><plug-manager-card id="c1"></plug-manager-card></div></div>
+  <div class="frame"><span>Tablet · 720 px</span><div style="width:720px"><plug-manager-card id="c2"></plug-manager-card></div></div>
+</div>
+<div class="frame" style="margin-top:24px"><span>Desktop · 1150 px</span><div style="width:1150px"><plug-manager-card id="c3"></plug-manager-card></div></div>
+
+<script src="../custom_components/plug_manager/frontend/plug-manager-card.js"></script>
+<script>
+(() => {
+  const now = Date.now();
+  const st = (entity_id, state, attributes = {}) => ({ entity_id, state, attributes, last_changed: new Date(now).toISOString() });
+  let states = {};
+  const add = (s) => { states[s.entity_id] = s; };
+  add(st("switch.weinachtslichterkette", "off", { friendly_name: "Weinachtslichterkette" }));
+  add(st("sensor.weinachtslichterkette_leistung", "0.0", { unit_of_measurement: "W" }));
+  add(st("sensor.weinachtslichterkette_summe_verbraucht", "0.0", { unit_of_measurement: "kWh" }));
+  add(st("sensor.weinachtslichterkette_spannung", "234.66", { unit_of_measurement: "V" }));
+  add(st("sensor.weinachtslichterkette_stromstarke", "0.0", { unit_of_measurement: "A" }));
+  add(st("select.weinachtslichterkette_wiedereinschaltverhalten", "Off", { options: ["Off", "On", "Toggle", "PreviousValue"] }));
+  add(st("switch.weinachtslichterkette_netzwerk_led", "on", {}));
+  add(st("switch.onvis_steckdose_2", "off", { friendly_name: "Onvis Steckdose 2 - Vitrine" }));
+  add(st("select.onvis_steckdose_2_wiedereinschaltverhalten", "previous", { options: ["on", "off", "toggle", "previous"] }));
+  add(st("switch.mashtastic_strom", "on", { friendly_name: "Mashtastic Strom" }));
+  add(st("sensor.mashtastic_strom_leistung", "3.07", { unit_of_measurement: "W" }));
+  add(st("sensor.mashtastic_strom_energie", "3437.005", { unit_of_measurement: "kWh" }));
+  add(st("sensor.mashtastic_strom_spannung", "234.58", { unit_of_measurement: "V" }));
+  add(st("sensor.mashtastic_strom_temperatur", "18.0", { unit_of_measurement: "°C" }));
+  add(st("switch.shelly_power_strip_schalter_2", "on", { friendly_name: "Garagentor-Vorne-Power" }));
+  add(st("sensor.shelly_power_strip_leistung_2", "6.0", { unit_of_measurement: "W" }));
+  add(st("switch.shelly_power_strip_schalter", "on", { friendly_name: "Starlink-Power" }));
+  add(st("sensor.shelly_power_strip_leistung", "20.0", { unit_of_measurement: "W" }));
+  add(st("switch.onvis_steckdose_1", "unavailable", { friendly_name: "Kühlschrank" }));
+  add(st("switch.aquarium_licht", "on", { friendly_name: "Aquarium-Licht" }));
+
+  const sched = (slots = [], period = { enabled: false, from: null, to: null }) => ({ enabled: true, slots, period });
+  const all = [true, true, true, true, true, true, true];
+  let plugs = [
+    { id: "p1", entity_id: "switch.weinachtslichterkette", name: "Tannenbaum", platform: "zha", manufacturer: "SONOFF", model: "S60ZBTPF", area: "Wohnzimmer",
+      known: true, is_new: false, visible: true, locked: false, guard: false,
+      related: { power: "sensor.weinachtslichterkette_leistung", energy: "sensor.weinachtslichterkette_summe_verbraucht", voltage: "sensor.weinachtslichterkette_spannung", current: "sensor.weinachtslichterkette_stromstarke", restore: "select.weinachtslichterkette_wiedereinschaltverhalten", led: "switch.weinachtslichterkette_netzwerk_led" },
+      restore_options: { off: "Off", on: "On", previous: "PreviousValue", toggle: "Toggle" },
+      schedule: sched([{ id: "a", on: "16:00", off: "23:30", days: all.slice() }], { enabled: true, from: "2026-11-30", to: "2027-01-06" }),
+      next: { at: new Date(now + 3600e3 * 17).toISOString().slice(0, 16), action: "on" } },
+    { id: "p2", entity_id: "switch.onvis_steckdose_2", name: "Vitrine", platform: "matter", manufacturer: "Onvis", model: "S4", area: "Durchgangszimmer",
+      known: true, is_new: false, visible: true, locked: false, guard: false,
+      related: { restore: "select.onvis_steckdose_2_wiedereinschaltverhalten" }, restore_options: { on: "on", off: "off", toggle: "toggle", previous: "previous" },
+      schedule: sched(), next: null },
+    { id: "p3", entity_id: "switch.mashtastic_strom", name: "Mashtastic Strom", platform: "fritzbox", manufacturer: "AVM", model: "FRITZ!Smart Energy 200", area: null,
+      known: true, is_new: false, visible: true, locked: false, guard: false,
+      related: { power: "sensor.mashtastic_strom_leistung", energy: "sensor.mashtastic_strom_energie", voltage: "sensor.mashtastic_strom_spannung", temperature: "sensor.mashtastic_strom_temperatur" },
+      restore_options: {}, schedule: sched(), next: null },
+    { id: "p4", entity_id: "switch.shelly_power_strip_schalter_2", name: "Garagentor-Vorne-Power", platform: "zha", manufacturer: "Shelly", model: "Power Strip", area: "Garage",
+      known: true, is_new: false, visible: true, locked: true, guard: true,
+      related: { power: "sensor.shelly_power_strip_leistung_2" }, restore_options: {}, schedule: sched(), next: null },
+    { id: "p5", entity_id: "switch.shelly_power_strip_schalter", name: "Starlink-Power", platform: "zha", manufacturer: "Shelly", model: "Power Strip", area: "Garage",
+      known: true, is_new: false, visible: false, locked: true, guard: false,
+      related: { power: "sensor.shelly_power_strip_leistung" }, restore_options: {}, schedule: sched(), next: null },
+    { id: "p6", entity_id: "switch.onvis_steckdose_1", name: "Kühlschrank", platform: "matter", manufacturer: "Onvis", model: "S4", area: "Hauswirtschaftsraum",
+      known: true, is_new: false, visible: false, locked: true, guard: true, related: {}, restore_options: {}, schedule: sched(), next: null },
+    { id: "p7", entity_id: "switch.aquarium_licht", name: "Aquarium-Licht", platform: "localtuya", manufacturer: null, model: null, area: "Esszimmer",
+      known: false, is_new: true, visible: false, locked: false, guard: false, related: {}, restore_options: {}, schedule: sched(), next: null },
+  ];
+
+  const series = {
+    "sensor.mashtastic_strom_leistung": [3.14, 3.13, 3.14, 3.10, 3.09, 3.07, 3.10, 3.10, 3.10, 3.11, 3.11, 3.11, 3.13, 3.12, 3.14, 3.15, 3.15, 3.12, 3.09, 3.18, 3.12, 3.11, 3.08],
+    "sensor.mashtastic_strom_temperatur": [17.0, 17.0, 17.0, 17.02, 17.12, 17.0, 17.02, 17.07, 17.0, 17.13, 17.43, 17.48, 17.5, 17.5, 17.5, 17.5, 17.97, 18.0, 18.0, 17.92, 18.0, 18.0, 17.98],
+    "sensor.mashtastic_strom_spannung": [235.2, 235.8, 235.9, 235.6, 235.4, 235.6, 235.2, 232.6, 231.1, 230.7, 231.7, 232.7, 233.0, 233.1, 233.4, 232.1, 231.9, 232.3, 232.1, 232.2, 232.0, 233.2, 233.3],
+    "sensor.mashtastic_strom_energie": Array.from({ length: 23 }, () => 0.074 + Math.random() * 0.004),
+    "sensor.shelly_power_strip_leistung_2": Array.from({ length: 23 }, () => 6),
+  };
+
+  let subscribers = [];
+  const cards = ["c1", "c2", "c3"].map((id) => document.getElementById(id));
+  const isAdmin = () => document.getElementById("admin").checked;
+  let hass;
+
+  const notify = () => subscribers.forEach((cb) => cb({ event: "changed" }));
+  const setState = (entity_id, state) => { states = { ...states, [entity_id]: { ...states[entity_id], state } }; push(); };
+
+  function makeHass() {
+    const lang = document.getElementById("german").checked ? "de" : "en";
+    return {
+      states,
+      locale: { language: lang },
+      language: lang,
+      user: { is_admin: isAdmin(), name: isAdmin() ? "Admin" : "Family" },
+      formatEntityState: (s) => {
+        const n = parseFloat(s.state);
+        const unit = s.attributes.unit_of_measurement || "";
+        return isFinite(n) ? `${new Intl.NumberFormat(lang, { maximumFractionDigits: 2 }).format(n)} ${unit}`.trim() : s.state;
+      },
+      connection: {
+        subscribeMessage: (cb) => { subscribers.push(cb); return Promise.resolve(() => { subscribers = subscribers.filter((x) => x !== cb); }); },
+      },
+      callWS: async (msg) => {
+        await new Promise((r) => setTimeout(r, 120));
+        const plug = plugs.find((p) => p.id === msg.plug_id);
+        switch (msg.type) {
+          case "plug_manager/list": {
+            const list = isAdmin() ? plugs : plugs.filter((p) => p.known && p.visible);
+            return { is_admin: isAdmin(), version: "dev", plugs: JSON.parse(JSON.stringify(list)) };
+          }
+          case "plug_manager/configure": Object.assign(plug, msg); delete plug.type; delete plug.plug_id; plug.known = true; plug.is_new = false; if (!plug.locked) plug.guard = false; notify(); return null;
+          case "plug_manager/rename": plug.name = msg.name; notify(); return null;
+          case "plug_manager/schedule": plug.schedule = msg.schedule; notify(); return null;
+          case "plug_manager/switch": if (plug.locked && !isAdmin()) throw { code: "unauthorized", message: "locked" }; setState(plug.entity_id, msg.on ? "on" : "off"); return null;
+          case "plug_manager/option":
+            if (msg.option === "restore") setState(plug.related.restore, plug.restore_options[msg.value]);
+            else setState(plug.related.led, msg.value ? "on" : "off");
+            return null;
+          case "recorder/statistics_during_period": {
+            const id = msg.statistic_ids[0];
+            const base = series[id];
+            if (!base) return {};
+            const n = msg.period === "hour" ? 23 : 30;
+            const start = Date.parse(msg.start_time);
+            const step = msg.period === "hour" ? 3600e3 : 864e5;
+            const rows = Array.from({ length: n }, (_, i) => {
+              const v = base[i % base.length] * (msg.period === "day" && msg.types[0] === "change" ? 24 : 1);
+              return msg.types[0] === "change" ? { start: start + i * step, change: v } : { start: start + i * step, mean: v };
+            });
+            return { [id]: rows };
+          }
+          case "history/history_during_period": return {};
+          default: throw { code: "unknown_command", message: `Unknown command ${msg.type}` };
+        }
+      },
+    };
+  }
+
+  function push() {
+    hass = makeHass();
+    const price = parseFloat(document.getElementById("price").value);
+    cards.forEach((card) => { card.setConfig({ type: "custom:plug-manager-card", price: isFinite(price) ? price : undefined }); card.hass = hass; });
+  }
+
+  document.getElementById("admin").addEventListener("change", () => { push(); notify(); });
+  document.getElementById("german").addEventListener("change", push);
+  document.getElementById("price").addEventListener("change", push);
+  document.getElementById("dark").addEventListener("change", (e) => document.body.classList.toggle("dark", e.target.checked));
+  push();
+})();
+</script>
+</body>
+</html>

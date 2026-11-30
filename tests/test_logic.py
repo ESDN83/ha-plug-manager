@@ -1,0 +1,198 @@
+"""Unit tests for the Home Assistant independent logic of Plug Manager.
+
+Run with:  python -m unittest discover -s tests -v
+"""
+
+from datetime import date, datetime
+import importlib.util
+from pathlib import Path
+import unittest
+
+_PATH = Path(__file__).resolve().parents[1] / "custom_components" / "plug_manager" / "logic.py"
+_SPEC = importlib.util.spec_from_file_location("plug_manager_logic", _PATH)
+logic = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(logic)
+
+ALL = [True] * 7
+WEEKDAYS = [True, True, True, True, True, False, False]
+MONDAY = date(2026, 11, 30)  # 30 Nov 2026 is a Monday
+
+
+def schedule(slots, period=None, enabled=True):
+    return logic.validate_schedule(
+        {"enabled": enabled, "slots": slots, "period": period or {"enabled": False}}
+    )
+
+
+class ValidateScheduleTest(unittest.TestCase):
+    def test_normalises(self):
+        result = logic.validate_schedule({"slots": [{"on": "16:00", "off": "23:30"}]})
+        self.assertEqual(result["slots"][0]["days"], ALL)
+        self.assertTrue(result["enabled"])
+        self.assertEqual(result["period"], {"enabled": False, "from": None, "to": None})
+
+    def test_rejects_bad_input(self):
+        bad = [
+            "nope",
+            {"slots": [{"on": "25:00"}]},
+            {"slots": [{"on": "7:00"}]},
+            {"slots": [{}]},
+            {"slots": [{"on": "07:00", "days": [True] * 6}]},
+            {"slots": [{"on": "07:00"}], "period": {"enabled": True, "from": "2026-12-01"}},
+            {"slots": [{"on": "07:00"}], "period": {"enabled": True, "from": "x", "to": "y"}},
+            {"slots": [{"on": "07:00"}] * (logic.MAX_SLOTS + 1)},
+        ]
+        for value in bad:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                logic.validate_schedule(value)
+
+    def test_duplicate_slot_ids_are_made_unique(self):
+        result = logic.validate_schedule({"slots": [{"id": "a", "on": "07:00"}, {"id": "a", "on": "08:00"}]})
+        self.assertEqual(len({slot["id"] for slot in result["slots"]}), 2)
+
+
+class ActionsTest(unittest.TestCase):
+    def test_on_and_off(self):
+        sched = schedule([{"on": "16:00", "off": "23:30", "days": ALL}])
+        self.assertEqual(logic.actions_at(sched, MONDAY, "16:00"), ["on"])
+        self.assertEqual(logic.actions_at(sched, MONDAY, "23:30"), ["off"])
+        self.assertEqual(logic.actions_at(sched, MONDAY, "12:00"), [])
+
+    def test_disabled(self):
+        sched = schedule([{"on": "16:00", "off": "23:30"}], enabled=False)
+        self.assertEqual(logic.actions_at(sched, MONDAY, "16:00"), [])
+
+    def test_weekdays(self):
+        sched = schedule([{"on": "07:00", "off": "08:00", "days": WEEKDAYS}])
+        saturday = date(2026, 12, 5)
+        self.assertEqual(logic.actions_at(sched, MONDAY, "07:00"), ["on"])
+        self.assertEqual(logic.actions_at(sched, saturday, "07:00"), [])
+
+    def test_overnight_off_belongs_to_previous_day(self):
+        # On Friday 22:00, off at 01:00 -> the off happens on Saturday morning.
+        friday_only = [False, False, False, False, True, False, False]
+        sched = schedule([{"on": "22:00", "off": "01:00", "days": friday_only}])
+        friday = date(2026, 12, 4)
+        saturday = date(2026, 12, 5)
+        self.assertEqual(logic.actions_at(sched, friday, "22:00"), ["on"])
+        self.assertEqual(logic.actions_at(sched, friday, "01:00"), [])
+        self.assertEqual(logic.actions_at(sched, saturday, "01:00"), ["off"])
+
+    def test_period(self):
+        period = {"enabled": True, "from": "2026-12-01", "to": "2027-01-06"}
+        sched = schedule([{"on": "16:00", "off": "23:30"}], period)
+        self.assertEqual(logic.actions_at(sched, MONDAY, "16:00"), [])
+        self.assertEqual(logic.actions_at(sched, date(2026, 12, 24), "16:00"), ["on"])
+        self.assertEqual(logic.actions_at(sched, date(2027, 1, 6), "23:30"), ["off"])
+        self.assertEqual(logic.actions_at(sched, date(2027, 1, 7), "16:00"), [])
+
+    def test_only_off_time(self):
+        sched = schedule([{"off": "23:00"}])
+        self.assertEqual(logic.actions_at(sched, MONDAY, "23:00"), ["off"])
+
+
+class NextActionTest(unittest.TestCase):
+    def test_next_today_and_tomorrow(self):
+        sched = schedule([{"on": "16:00", "off": "23:30", "days": ALL}])
+        self.assertEqual(
+            logic.next_action(sched, datetime(2026, 11, 30, 15, 0)),
+            {"at": "2026-11-30T16:00", "action": "on"},
+        )
+        self.assertEqual(
+            logic.next_action(sched, datetime(2026, 11, 30, 17, 0)),
+            {"at": "2026-11-30T23:30", "action": "off"},
+        )
+        self.assertEqual(
+            logic.next_action(sched, datetime(2026, 11, 30, 23, 45)),
+            {"at": "2026-12-01T16:00", "action": "on"},
+        )
+
+    def test_future_period(self):
+        period = {"enabled": True, "from": "2026-12-20", "to": "2026-12-26"}
+        sched = schedule([{"on": "16:00", "off": "23:30"}], period)
+        self.assertEqual(
+            logic.next_action(sched, datetime(2026, 11, 30, 12, 0)),
+            {"at": "2026-12-20T16:00", "action": "on"},
+        )
+        self.assertIsNone(logic.next_action(sched, datetime(2026, 12, 27, 12, 0)))
+
+    def test_overnight(self):
+        friday_only = [False, False, False, False, True, False, False]
+        sched = schedule([{"on": "22:00", "off": "01:00", "days": friday_only}])
+        self.assertEqual(
+            logic.next_action(sched, datetime(2026, 12, 4, 23, 0)),
+            {"at": "2026-12-05T01:00", "action": "off"},
+        )
+
+    def test_empty(self):
+        self.assertIsNone(logic.next_action(schedule([]), datetime(2026, 11, 30, 12, 0)))
+
+
+class DiscoveryTest(unittest.TestCase):
+    def test_candidates(self):
+        self.assertTrue(logic.is_candidate("switch", "zha", False, None, "a4:c1-1"))
+        self.assertTrue(logic.is_candidate("switch", "fritzbox", False, None, "08761 0137028"))
+        self.assertTrue(logic.is_candidate("switch", "some_brand", False, "outlet", ""))
+        self.assertFalse(logic.is_candidate("switch", "fritz", False, None, "internet_access"))
+        self.assertFalse(logic.is_candidate("switch", "zha", True, None, "a4:c1-1-network_led"))
+        self.assertFalse(logic.is_candidate("switch", "zha", False, None, "a4:c1-1-network_led"))
+        self.assertFalse(logic.is_candidate("light", "zha", False, None, ""))
+
+    def test_classify(self):
+        self.assertEqual(logic.classify("sensor", "power"), "power")
+        self.assertEqual(logic.classify("sensor", "energy"), "energy")
+        self.assertIsNone(logic.classify("sensor", "signal_strength"))
+        self.assertEqual(logic.classify("select", None, "a4:c1-1-6-StartUpOnOff"), "restore")
+        self.assertEqual(
+            logic.classify("select", None, "0488-0003-MatterNodeDevice-1-MatterStartUpOnOff-6-16387"),
+            "restore",
+        )
+        self.assertEqual(logic.classify("switch", None, "a4:c1-1-network_led"), "led")
+        self.assertIsNone(logic.classify("select", None, "a4:c1-1-something"))
+
+    def test_energy_priority(self):
+        self.assertLess(
+            logic.related_priority("energy", "x-2-1794-summation_received"),
+            logic.related_priority("energy", "x-2-1794-summation_delivered"),
+        )
+
+    def test_assign_power_strip(self):
+        ieee = "98:a3:16:ff:fe:7b:02:14"
+        switches = {"s1": f"{ieee}-1", "s2": f"{ieee}-2", "s10": f"{ieee}-10"}
+        others = {
+            "p1": f"{ieee}-1-2820",
+            "p2": f"{ieee}-2-2820",
+            "e2": f"{ieee}-2-1794-summation_delivered",
+            "p10": f"{ieee}-10-2820",
+        }
+        result = logic.assign_related(switches, others)
+        self.assertEqual(result["s1"], ["p1"])
+        self.assertEqual(sorted(result["s2"]), ["e2", "p2"])
+        self.assertEqual(result["s10"], ["p10"])
+
+    def test_assign_single_switch_gets_everything(self):
+        result = logic.assign_related({"s": "08761 0137028"}, {"a": "08761 0137028_power", "b": "other"})
+        self.assertEqual(sorted(result["s"]), ["a", "b"])
+
+    def test_assign_matter_endpoints(self):
+        base = "0488A535A13597AD-0000000000000003-MatterNodeDevice"
+        switches = {"ep1": f"{base}-1-MatterPlug-6-0", "ep2": f"{base}-2-MatterPlug-6-0"}
+        others = {"r1": f"{base}-1-MatterStartUpOnOff-6-16387", "r2": f"{base}-2-MatterStartUpOnOff-6-16387"}
+        result = logic.assign_related(switches, others)
+        self.assertEqual(result["ep1"], ["r1"])
+        self.assertEqual(result["ep2"], ["r2"])
+
+    def test_restore_options(self):
+        self.assertEqual(
+            logic.map_restore_options(["Off", "On", "Toggle", "PreviousValue"]),
+            {"off": "Off", "on": "On", "toggle": "Toggle", "previous": "PreviousValue"},
+        )
+        self.assertEqual(
+            logic.map_restore_options(["on", "off", "toggle", "previous"]),
+            {"on": "on", "off": "off", "toggle": "toggle", "previous": "previous"},
+        )
+        self.assertEqual(logic.map_restore_options(["power_on", "unknown"]), {})
+
+
+if __name__ == "__main__":
+    unittest.main()
