@@ -21,7 +21,8 @@ The button opens Plug Manager in the Marketplace (Home Assistant 2026.11 or newe
 versions. Install it, restart Home Assistant and set up the integration when the Marketplace offers it (or under
 Settings → Devices & services → Add integration → Plug Manager).
 
-> Status: early version. Feedback and issues are welcome.
+> Status: early version. Feedback and issues are welcome. What each version changes:
+> [releases](https://github.com/ESDN83/ha-plug-manager/releases) and [CHANGELOG.md](CHANGELOG.md).
 
 *Deutsche Kurzbeschreibung weiter unten.*
 

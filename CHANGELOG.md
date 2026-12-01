@@ -1,0 +1,106 @@
+# Changelog
+
+## [0.5.0] - 2026-12-01
+
+Sunrise and sunset in the timer. Asked for on the Home Assistant forum, for Christmas lights that follow
+the sun.
+
+### Updating
+
+Restart Home Assistant after the update (the timer runs in the integration).
+
+### Added
+
+- **Sunrise and sunset times.** Each on/off time is a fixed time, sunrise or sunset, optionally up to two
+  hours earlier or later (“30 min before sunset”). Sun times are calculated for every day from the home
+  location set in Home Assistant.
+- **Sunset to sunrise** runs overnight and follows the seasons.
+- **Mixed slots** such as “sunset to 23:00” or “06:30 to sunrise”. A slot that runs within the day doesn't
+  switch on days where its off time comes before its on time (e.g. the sun is already up at 06:30).
+- **Today's times in the card** below each timer entry, e.g. “Today: on 15:46 · off 08:01 (next day)”.
+- A time can be set to **Never** to have a slot only switch on or only switch off.
+
+### Fixed
+
+- Drop-down lists were hard to read in dark themes.
+
+## [0.4.3] - 2026-12-01
+
+### Fixed
+
+- **New card versions load on the next page load.** The card is served under `/api/plug_manager/`, which
+  Home Assistant's service worker always fetches from the network, instead of a path it served from its
+  cache for up to a day.
+
+## [0.4.2] - 2026-12-01
+
+### Added
+
+- **Card suggestion when adding a card by entity**: picking a plug suggests the Plug Manager card.
+
+## [0.4.1] - 2026-12-01
+
+### Fixed
+
+- The card is served with `Cache-Control: no-cache`.
+
+## [0.4.0] - 2026-12-01
+
+### Added
+
+- **Costs for everyone**: “≈ … in 30 days” on the energy tile and costs in the consumption chart.
+  - Fixed price from the Energy dashboard: consumption × price.
+  - Price sensor (Tibber, Nord Pool, …): hourly consumption × the mean price of the same hour, from Home
+    Assistant's long-term statistics. Nothing extra is stored.
+  - Card options `price:` and `currency:`.
+
+## [0.3.1] - 2026-12-01
+
+### Added
+
+- **Icon and logo** for the Marketplace, the integrations page and the card picker.
+- **Card preview** in the card picker.
+
+## [0.3.0] - 2026-12-01
+
+### Added
+
+- **Missed switching times are caught up.** A plug that is unreachable at a switching time is switched as
+  soon as it is reachable again; after a restart of Home Assistant, switching times that fell into the
+  downtime are caught up (up to 7 days back, only the latest one counts).
+
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- **Choose the room of a plug in the card.** The list shows the Home Assistant areas grouped by floor;
+  the plug's device moves to the chosen area.
+
+### Fixed
+
+- The manufacturer was repeated in the plug details line.
+
+## [0.1.1] - 2026-11-30
+
+### Added
+
+- Electricity price taken from the Energy dashboard settings.
+- Install buttons and screenshots in the README.
+
+### Fixed
+
+- Stricter discovery: switches of generic platforms (MQTT, ESPHome, Tuya, …) are only offered when they
+  look like a plug, so air conditioner modes and similar switches no longer show up.
+
+## [0.1.0] - 2026-11-30
+
+First version.
+
+- One card for everyone; admins open the settings with the gear icon and share, hide, lock and protect
+  plugs.
+- Rename plugs from the dashboard without changing entity IDs.
+- Timer per plug: several on/off times, weekdays, overnight times and an optional date range.
+- Power, energy, voltage, current and temperature when the plug has them, with history for 24 hours or
+  30 days; power-on behaviour and LED switch when the device offers them.
+- New plugs show up by themselves in the settings view.
+- English and German, phone and wide layouts.
