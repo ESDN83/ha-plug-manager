@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 import re
-from typing import Any
+from typing import Any, Callable
 
 WEEK = 7
 MAX_SLOTS = 12
@@ -16,8 +16,15 @@ MAX_SLOTS = 12
 LOOKAHEAD_DAYS = 370
 # How far back a missed switching time is caught up.
 CATCH_UP_DAYS = 7
+# Largest allowed offset for sun times, in minutes.
+MAX_SUN_OFFSET = 4 * 60
 
 TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+# "sunset", "sunrise", "sunset-00:30", "sunrise+01:15"
+SUN_RE = re.compile(r"^(sunrise|sunset)(?:([+-])(\d{2}):([0-5]\d))?$")
+
+# Returns the local time of "sunrise"/"sunset" on a day, or None (polar day/night).
+SunResolver = Callable[[str, date], "time | None"]
 
 # Integrations whose switch entities are usually plugs or relays. Any switch
 # with the device class "outlet" is a candidate as well, whatever its integration.
@@ -224,6 +231,41 @@ def _parse_time(value: str) -> time:
     return time(int(hour), int(minute))
 
 
+def _sun_offset(match: re.Match[str]) -> int:
+    if not match.group(2):
+        return 0
+    minutes = int(match.group(3)) * 60 + int(match.group(4))
+    return minutes if match.group(2) == "+" else -minutes
+
+
+def is_valid_time_value(value: Any) -> bool:
+    """A fixed time "HH:MM" or a sun time like "sunset" / "sunrise-00:30"."""
+    if not isinstance(value, str):
+        return False
+    if TIME_RE.match(value):
+        return True
+    match = SUN_RE.match(value)
+    return bool(match) and abs(_sun_offset(match)) <= MAX_SUN_OFFSET
+
+
+def resolve_time(value: str, day: date, sun: SunResolver | None) -> time | None:
+    """Turn a slot time into a clock time for a day. Sun times need a resolver.
+
+    Offsets are kept within the day (00:00 to 23:59).
+    """
+    if TIME_RE.match(value):
+        return _parse_time(value)
+    match = SUN_RE.match(value)
+    if not match or sun is None:
+        return None
+    base = sun(match.group(1), day)
+    if base is None:
+        return None
+    minutes = base.hour * 60 + base.minute + _sun_offset(match)
+    minutes = max(0, min(23 * 60 + 59, minutes))
+    return time(minutes // 60, minutes % 60)
+
+
 def _parse_date(value: Any) -> date:
     if not isinstance(value, str):
         raise ValueError("date must be a string")
@@ -250,7 +292,7 @@ def validate_schedule(raw: Any) -> dict[str, Any]:
         on = slot.get("on") or None
         off = slot.get("off") or None
         for value in (on, off):
-            if value is not None and not (isinstance(value, str) and TIME_RE.match(value)):
+            if value is not None and not is_valid_time_value(value):
                 raise ValueError(f"invalid time: {value!r}")
         if on is None and off is None:
             raise ValueError("a slot needs an on time or an off time")
@@ -290,47 +332,83 @@ def in_period(schedule: dict[str, Any], day: date) -> bool:
     return start <= day <= end
 
 
-def _off_reference_day(slot: dict[str, Any], day: date) -> date:
-    """An off time at or before the on time belongs to the previous day's slot (overnight)."""
+# Typical times of the sun events, only used to tell whether a slot runs overnight.
+# Using fixed values keeps that answer the same in summer and winter.
+NOMINAL_SUN = {"sunrise": 6 * 60, "sunset": 18 * 60}
+
+
+def is_overnight(slot: dict[str, Any]) -> bool:
+    """True if the off time belongs to the next day (22:00 to 01:00, sunset to sunrise)."""
     on = slot.get("on")
     off = slot.get("off")
-    if on and off and off <= on:
-        return day - timedelta(days=1)
-    return day
+    if not on or not off:
+        return False
+    on_sun = SUN_RE.match(on)
+    off_sun = SUN_RE.match(off)
+    if on_sun and off_sun:
+        on_min = NOMINAL_SUN[on_sun.group(1)] + _sun_offset(on_sun)
+        off_min = NOMINAL_SUN[off_sun.group(1)] + _sun_offset(off_sun)
+        return off_min <= on_min
+    if off_sun:
+        # Fixed on time, off at a sun time: overnight only from the afternoon into the morning.
+        return off_sun.group(1) == "sunrise" and on >= "12:00"
+    if on_sun:
+        # On at a sun time, fixed off time: overnight only from the evening into the morning.
+        return on_sun.group(1) == "sunset" and off < "12:00"
+    return off <= on
 
 
-def actions_at(schedule: dict[str, Any], today: date, hhmm: str) -> list[str]:
-    """Return the actions ("on"/"off") due at the given local day and HH:MM."""
-    if not schedule.get("enabled"):
-        return []
-    actions: list[str] = []
-    for slot in schedule.get("slots", []):
-        days = slot["days"]
-        if slot.get("off") == hhmm:
-            ref = _off_reference_day(slot, today)
-            if days[ref.weekday()] and in_period(schedule, ref):
-                actions.append("off")
-        if slot.get("on") == hhmm and days[today.weekday()] and in_period(schedule, today):
-            actions.append("on")
-    return actions
+def _empty_window(slot: dict[str, Any], day: date, sun: SunResolver | None) -> bool:
+    """A same-day slot whose off time falls at or before its on time on this day,
+    e.g. on at sunset, off at 22:00 on a summer day with sunset after 22:00."""
+    on = slot.get("on")
+    off = slot.get("off")
+    if not on or not off:
+        return False
+    on_time = resolve_time(on, day, sun)
+    off_time = resolve_time(off, day, sun)
+    return on_time is not None and off_time is not None and off_time <= on_time
 
 
-def _events_on_day(schedule: dict[str, Any], day: date) -> list[tuple[datetime, str]]:
+def _events_on_day(
+    schedule: dict[str, Any], day: date, sun: SunResolver | None = None
+) -> list[tuple[datetime, str]]:
     """All switching events (time, "on"/"off") that happen on a calendar day."""
     events: list[tuple[datetime, str]] = []
     for slot in schedule.get("slots", []):
+        overnight = is_overnight(slot)
+        if not overnight and _empty_window(slot, day, sun):
+            continue
         for kind in ("on", "off"):
-            hhmm = slot.get(kind)
-            if not hhmm:
+            value = slot.get(kind)
+            if not value:
                 continue
-            ref = _off_reference_day(slot, day) if kind == "off" else day
+            ref = day - timedelta(days=1) if kind == "off" and overnight else day
             if not slot["days"][ref.weekday()] or not in_period(schedule, ref):
                 continue
-            events.append((datetime.combine(day, _parse_time(hhmm)), kind))
+            at = resolve_time(value, day, sun)
+            if at is None:
+                continue
+            events.append((datetime.combine(day, at), kind))
     return events
 
 
-def missed_action(schedule: dict[str, Any], since: datetime, now: datetime) -> str | None:
+def actions_at(
+    schedule: dict[str, Any], today: date, hhmm: str, sun: SunResolver | None = None
+) -> list[str]:
+    """Return the actions ("on"/"off") due at the given local day and HH:MM.
+
+    "off" comes before "on", so the last action ("on") wins at the same minute.
+    """
+    if not schedule.get("enabled"):
+        return []
+    kinds = [kind for at, kind in _events_on_day(schedule, today, sun) if at.strftime("%H:%M") == hhmm]
+    return sorted(kinds, key=lambda kind: 0 if kind == "off" else 1)
+
+
+def missed_action(
+    schedule: dict[str, Any], since: datetime, now: datetime, sun: SunResolver | None = None
+) -> str | None:
     """Return the most recent action due after ``since`` and up to ``now`` (naive local times).
 
     Used to catch up switching times that were missed because Home Assistant was
@@ -342,7 +420,7 @@ def missed_action(schedule: dict[str, Any], since: datetime, now: datetime) -> s
     best: tuple[datetime, int, str] | None = None
     day = start.date()
     while day <= now.date():
-        for at, kind in _events_on_day(schedule, day):
+        for at, kind in _events_on_day(schedule, day, sun):
             if start < at <= now:
                 candidate = (at, 1 if kind == "on" else 0, kind)
                 if best is None or candidate[:2] > best[:2]:
@@ -351,26 +429,20 @@ def missed_action(schedule: dict[str, Any], since: datetime, now: datetime) -> s
     return best[2] if best else None
 
 
-def next_action(schedule: dict[str, Any], now: datetime) -> dict[str, str] | None:
+def next_action(
+    schedule: dict[str, Any], now: datetime, sun: SunResolver | None = None
+) -> dict[str, str] | None:
     """Return the next switching time after ``now`` (naive local time), or None."""
     if not schedule.get("enabled") or not schedule.get("slots"):
         return None
     for offset in range(LOOKAHEAD_DAYS + 1):
         day = now.date() + timedelta(days=offset)
         best: tuple[datetime, str] | None = None
-        for slot in schedule["slots"]:
-            for kind in ("on", "off"):
-                hhmm = slot.get(kind)
-                if not hhmm:
-                    continue
-                ref = _off_reference_day(slot, day) if kind == "off" else day
-                if not slot["days"][ref.weekday()] or not in_period(schedule, ref):
-                    continue
-                at = datetime.combine(day, _parse_time(hhmm))
-                if at <= now:
-                    continue
-                if best is None or at < best[0]:
-                    best = (at, kind)
+        for at, kind in _events_on_day(schedule, day, sun):
+            if at <= now:
+                continue
+            if best is None or at < best[0]:
+                best = (at, kind)
         if best is not None:
             return {"at": best[0].isoformat(timespec="minutes"), "action": best[1]}
     return None

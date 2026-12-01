@@ -93,7 +93,7 @@
     { ...base, id: "p1", entity_id: "switch.christmas_tree", name: "Christmas tree", platform: "zha", manufacturer: "SONOFF", model: "S60ZBTPF", area: "Living room", area_id: "living_room",
       related: { power: "sensor.christmas_tree_power", energy: "sensor.christmas_tree_energy", voltage: "sensor.christmas_tree_voltage", current: "sensor.christmas_tree_current", restore: "select.christmas_tree_power_on", led: "switch.christmas_tree_led" },
       restore_options: { off: "Off", on: "On", previous: "PreviousValue", toggle: "Toggle" },
-      schedule: sched([{ id: "a", on: "16:00", off: "23:30", days: all.slice() }, { id: "b", on: "06:30", off: "08:00", days: weekdays.slice() }],
+      schedule: sched([{ id: "a", on: "sunset-00:30", off: "23:30", days: all.slice() }, { id: "b", on: "06:30", off: "sunrise", days: weekdays.slice() }],
         { enabled: true, from: `${today.getFullYear()}-12-01`, to: `${today.getFullYear() + 1}-01-06` }),
       next: { at: nextAt(23, 30), action: "off" } },
     { ...base, id: "p2", entity_id: "switch.cabinet_light", name: "Display cabinet", platform: "matter", manufacturer: "Onvis", model: "S4", area: "Dining room", area_id: "dining_room",
@@ -164,7 +164,7 @@
         switch (msg.type) {
           case "plug_manager/list": {
             const list = isAdmin() ? plugs : plugs.filter((p) => p.known && p.visible);
-            return { is_admin: isAdmin(), version: "dev", plugs: JSON.parse(JSON.stringify(list)), areas: AREAS, floors: FLOORS };
+            return { is_admin: isAdmin(), version: "dev", plugs: JSON.parse(JSON.stringify(list)), areas: AREAS, floors: FLOORS, sun: { sunrise: "08:01", sunset: "16:16" } };
           }
           case "plug_manager/configure":
             for (const key of ["visible", "locked", "guard", "known"]) if (key in msg) plug[key] = msg[key];

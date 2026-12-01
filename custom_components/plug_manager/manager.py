@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict, deque
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 import logging
 from typing import Any, Callable
 
@@ -24,6 +24,7 @@ from homeassistant.helpers.event import (
     async_track_time_change,
 )
 from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.sun import get_astral_location
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -89,6 +90,7 @@ class PlugManager:
         self._last_seen: datetime | None = None
         self._last_seen_saved: datetime | None = None
         self._watch_unsub: CALLBACK_TYPE | None = None
+        self._sun_cache: dict[tuple[Any, ...], time | None] = {}
 
     # ------------------------------------------------------------------
     # Lifecycle and storage
@@ -161,7 +163,7 @@ class PlugManager:
             since = dt_util.as_local(self._last_seen).replace(tzinfo=None)
             local_now = now.replace(tzinfo=None)
             for plug_id, conf in self._conf.items():
-                if action := logic.missed_action(conf["schedule"], since, local_now):
+                if action := logic.missed_action(conf["schedule"], since, local_now, self._sun):
                     _LOGGER.info("Timer action %s for %s was missed and will be caught up", action, plug_id)
                     self._pending[plug_id] = action
         self._last_seen = now
@@ -329,7 +331,7 @@ class PlugManager:
             "related": item["related"],
             "restore_options": restore_options,
             "schedule": conf["schedule"],
-            "next": logic.next_action(conf["schedule"], now),
+            "next": logic.next_action(conf["schedule"], now, self._sun),
             "pending": self._pending.get(entry.id),
         }
 
@@ -364,6 +366,7 @@ class PlugManager:
             "plugs": plugs,
             "areas": areas,
             "floors": floors,
+            "sun": self._sun_today(),
         }
 
     # ------------------------------------------------------------------
@@ -525,6 +528,32 @@ class PlugManager:
     # Timer
     # ------------------------------------------------------------------
 
+    def _sun(self, event: str, day: date) -> time | None:
+        """Local time of sunrise/sunset on a day at the home location (None in polar day/night)."""
+        key = (event, day, self.hass.config.latitude, self.hass.config.longitude, self.hass.config.time_zone)
+        if key in self._sun_cache:
+            return self._sun_cache[key]
+        if len(self._sun_cache) > 4000:
+            self._sun_cache.clear()
+        result: time | None
+        try:
+            location, elevation = get_astral_location(self.hass)
+            # local=True: the sunset of this local day, also where it falls on the next UTC day.
+            at = getattr(location, event)(date=day, local=True, observer_elevation=elevation)
+        except ValueError:
+            result = None
+        else:
+            at = dt_util.as_local(at)
+            rounded = at + timedelta(seconds=30)
+            result = time(rounded.hour, rounded.minute) if rounded.date() == at.date() else time(23, 59)
+        self._sun_cache[key] = result
+        return result
+
+    def _sun_today(self) -> dict[str, str | None]:
+        today = dt_util.now().date()
+        times = {event: self._sun(event, today) for event in ("sunrise", "sunset")}
+        return {event: value.strftime("%H:%M") if value else None for event, value in times.items()}
+
     @callback
     def _async_tick(self, now: datetime) -> None:
         local = dt_util.as_local(now)
@@ -534,7 +563,7 @@ class PlugManager:
         fired = False
         pending_changed = False
         for plug_id, conf in self._conf.items():
-            actions = logic.actions_at(conf["schedule"], today, hhmm)
+            actions = logic.actions_at(conf["schedule"], today, hhmm, self._sun)
             if not actions:
                 continue
             entry = ent_reg.async_get(plug_id)

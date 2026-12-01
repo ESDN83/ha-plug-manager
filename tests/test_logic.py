@@ -3,7 +3,7 @@
 Run with:  python -m unittest discover -s tests -v
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 import importlib.util
 from pathlib import Path
 import unittest
@@ -181,6 +181,102 @@ class MissedActionTest(unittest.TestCase):
             logic.missed_action(sched, datetime(2026, 11, 30, 11, 0), datetime(2026, 11, 30, 12, 30)),
             "on",
         )
+
+
+def fake_sun(event, day):
+    """Winter (Nov-Feb): sunrise 08:10, sunset 16:25. Otherwise summer: 05:05 / 21:40."""
+    winter = day.month in (11, 12, 1, 2)
+    if event == "sunrise":
+        return time(8, 10) if winter else time(5, 5)
+    return time(16, 25) if winter else time(21, 40)
+
+
+SUMMER_MONDAY = date(2026, 6, 29)
+
+
+class SunTimeTest(unittest.TestCase):
+    def test_validation(self):
+        for value in ("sunset", "sunrise", "sunset-00:30", "sunrise+01:15", "sunset+04:00"):
+            self.assertTrue(logic.is_valid_time_value(value), value)
+        for value in ("sundown", "sunset-0:30", "sunset+04:01", "sunset 00:30", "sunrise-00:60", 7):
+            self.assertFalse(logic.is_valid_time_value(value), value)
+        result = schedule([{"on": "sunset-00:30", "off": "sunrise"}])
+        self.assertEqual(result["slots"][0]["on"], "sunset-00:30")
+
+    def test_resolve(self):
+        self.assertEqual(logic.resolve_time("sunset", MONDAY, fake_sun), time(16, 25))
+        self.assertEqual(logic.resolve_time("sunset-00:30", MONDAY, fake_sun), time(15, 55))
+        self.assertEqual(logic.resolve_time("sunrise+01:00", SUMMER_MONDAY, fake_sun), time(6, 5))
+        self.assertEqual(logic.resolve_time("07:15", MONDAY, None), time(7, 15))
+        # Without sun data (no resolver, polar night) a sun time is skipped.
+        self.assertIsNone(logic.resolve_time("sunset", MONDAY, None))
+        self.assertIsNone(logic.resolve_time("sunset", MONDAY, lambda event, day: None))
+        # Offsets stay within the day.
+        late = lambda event, day: time(23, 30)
+        self.assertEqual(logic.resolve_time("sunset+01:00", MONDAY, late), time(23, 59))
+
+    def test_overnight_rule(self):
+        def slot(on, off):
+            return {"on": on, "off": off}
+
+        self.assertTrue(logic.is_overnight(slot("sunset", "sunrise")))
+        self.assertTrue(logic.is_overnight(slot("sunset-00:30", "sunrise+00:30")))
+        self.assertFalse(logic.is_overnight(slot("sunrise", "sunset")))
+        self.assertTrue(logic.is_overnight(slot("sunset", "01:00")))
+        self.assertFalse(logic.is_overnight(slot("sunset", "23:00")))
+        self.assertTrue(logic.is_overnight(slot("22:00", "sunrise")))
+        self.assertFalse(logic.is_overnight(slot("06:30", "sunrise")))
+        self.assertFalse(logic.is_overnight(slot("sunrise", "09:00")))
+        self.assertFalse(logic.is_overnight(slot("16:00", "sunset")))
+        self.assertTrue(logic.is_overnight(slot("22:00", "01:00")))
+        self.assertFalse(logic.is_overnight(slot("sunset", None)))
+
+    def test_sunset_to_sunrise(self):
+        sched = schedule([{"on": "sunset", "off": "sunrise", "days": WEEKDAYS}])
+        friday = MONDAY + timedelta(days=4)
+        saturday = friday + timedelta(days=1)
+        self.assertEqual(logic.actions_at(sched, MONDAY, "16:25", fake_sun), ["on"])
+        self.assertEqual(logic.actions_at(sched, MONDAY, "08:10", fake_sun), [])  # Sunday night is off
+        self.assertEqual(logic.actions_at(sched, MONDAY + timedelta(days=1), "08:10", fake_sun), ["off"])
+        self.assertEqual(logic.actions_at(sched, saturday, "08:10", fake_sun), ["off"])  # Friday night
+        self.assertEqual(logic.actions_at(sched, saturday, "16:25", fake_sun), [])
+        # Same slot in summer follows the summer sun.
+        self.assertEqual(logic.actions_at(sched, SUMMER_MONDAY, "21:40", fake_sun), ["on"])
+        self.assertEqual(logic.actions_at(sched, SUMMER_MONDAY + timedelta(days=1), "05:05", fake_sun), ["off"])
+
+    def test_sun_offsets(self):
+        sched = schedule([{"on": "sunset-00:30", "off": "23:00"}])
+        self.assertEqual(logic.actions_at(sched, MONDAY, "15:55", fake_sun), ["on"])
+        self.assertEqual(logic.actions_at(sched, MONDAY, "23:00", fake_sun), ["off"])
+
+    def test_empty_window_is_skipped(self):
+        # On at sunset, off at 21:00: in summer the sun sets after 21:00, so nothing switches.
+        sched = schedule([{"on": "sunset", "off": "21:00"}])
+        self.assertEqual(logic.actions_at(sched, SUMMER_MONDAY, "21:00", fake_sun), [])
+        self.assertEqual(logic.actions_at(sched, SUMMER_MONDAY, "21:40", fake_sun), [])
+        self.assertEqual(logic.actions_at(sched, MONDAY, "16:25", fake_sun), ["on"])
+        # Morning light: 06:30 until sunrise only switches when the sun rises later.
+        morning = schedule([{"on": "06:30", "off": "sunrise"}])
+        self.assertEqual(logic.actions_at(morning, MONDAY, "06:30", fake_sun), ["on"])
+        self.assertEqual(logic.actions_at(morning, MONDAY, "08:10", fake_sun), ["off"])
+        self.assertEqual(logic.actions_at(morning, SUMMER_MONDAY, "06:30", fake_sun), [])
+
+    def test_next_and_missed_with_sun(self):
+        sched = schedule([{"on": "sunset", "off": "sunrise"}])
+        self.assertEqual(
+            logic.next_action(sched, datetime(2026, 11, 30, 12, 0), fake_sun),
+            {"at": "2026-11-30T16:25", "action": "on"},
+        )
+        self.assertEqual(
+            logic.next_action(sched, datetime(2026, 11, 30, 20, 0), fake_sun),
+            {"at": "2026-12-01T08:10", "action": "off"},
+        )
+        self.assertEqual(
+            logic.missed_action(sched, datetime(2026, 11, 30, 15, 0), datetime(2026, 11, 30, 17, 0), fake_sun),
+            "on",
+        )
+        # Without sun data nothing is scheduled.
+        self.assertIsNone(logic.next_action(sched, datetime(2026, 11, 30, 12, 0)))
 
 
 class DiscoveryTest(unittest.TestCase):

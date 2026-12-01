@@ -6,7 +6,7 @@
  * which serves this file and stores all settings.
  */
 (() => {
-  const CARD_VERSION = "0.4.3";
+  const CARD_VERSION = "0.5.0";
   const CARD_TAG = "plug-manager-card";
   if (customElements.get(CARD_TAG)) return;
 
@@ -47,8 +47,22 @@
       schedule: "Timer",
       schedule_active: "Timer active",
       no_times: "No times set yet.",
-      on_at: "On at",
-      off_at: "Off at",
+      slot_on: "On",
+      slot_off: "Off",
+      kind: "Switches",
+      kind_time: "Time",
+      kind_sunrise: "Sunrise",
+      kind_sunset: "Sunset",
+      kind_none: "Never",
+      offset: "Earlier or later",
+      offset_exact: "exactly",
+      offset_min: "{sign}{n} min",
+      offset_h: "{sign}{n} h",
+      sun_today: "Today: {times}",
+      sun_on: "on {time}",
+      sun_off: "off {time}",
+      next_day: "(next day)",
+      sun_skip: "Doesn't switch today: the off time comes before the on time.",
       delete_time: "Delete this time",
       add_time: "Add time",
       weekdays: "Weekdays",
@@ -142,8 +156,22 @@
       schedule: "Zeitschaltung",
       schedule_active: "Zeitschaltung aktiv",
       no_times: "Noch keine Zeiten eingestellt.",
-      on_at: "An um",
-      off_at: "Aus um",
+      slot_on: "An",
+      slot_off: "Aus",
+      kind: "Schaltet",
+      kind_time: "Uhrzeit",
+      kind_sunrise: "Sonnenaufgang",
+      kind_sunset: "Sonnenuntergang",
+      kind_none: "Nie",
+      offset: "Früher oder später",
+      offset_exact: "genau",
+      offset_min: "{sign}{n} Min.",
+      offset_h: "{sign}{n} Std.",
+      sun_today: "Heute: {times}",
+      sun_on: "an {time}",
+      sun_off: "aus {time}",
+      next_day: "(am nächsten Tag)",
+      sun_skip: "Schaltet heute nicht: Aus liegt vor An.",
       delete_time: "Diese Zeit löschen",
       add_time: "Weitere Zeit hinzufügen",
       weekdays: "Wochentage",
@@ -245,6 +273,49 @@
   const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const toMs = (value) => (typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : Date.parse(value));
   const newSlotId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+  // Slot times are "HH:MM" or a sun time like "sunset" or "sunrise-00:30" (same format as the integration).
+  const SUN_TIME_RE = /^(sunrise|sunset)(?:([+-])(\d{2}):([0-5]\d))?$/;
+  const SUN_OFFSETS = [-120, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 120];
+  const NOMINAL_SUN = { sunrise: 6 * 60, sunset: 18 * 60 };
+  const toMinutes = (hhmm) => {
+    const [h, m] = String(hhmm).split(":").map(Number);
+    return h * 60 + m;
+  };
+  const fromMinutes = (min) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
+  function parseSlotTime(value) {
+    if (!value) return { kind: "none", offset: 0 };
+    const m = SUN_TIME_RE.exec(value);
+    if (!m) return { kind: "time", time: value, offset: 0 };
+    const offset = m[2] ? (parseInt(m[3], 10) * 60 + parseInt(m[4], 10)) * (m[2] === "-" ? -1 : 1) : 0;
+    return { kind: m[1], offset };
+  }
+  function sunTimeValue(kind, offset) {
+    if (!offset) return kind;
+    const abs = Math.abs(offset);
+    return `${kind}${offset < 0 ? "-" : "+"}${fromMinutes(abs)}`;
+  }
+  // Minutes after midnight on the given day, using today's sun times ({sunrise, sunset} as "HH:MM").
+  function resolveSlotTime(value, sun) {
+    const t = parseSlotTime(value);
+    if (t.kind === "none") return null;
+    if (t.kind === "time") return toMinutes(t.time);
+    const base = sun && sun[t.kind];
+    if (!base) return null;
+    return Math.max(0, Math.min(23 * 60 + 59, toMinutes(base) + t.offset));
+  }
+  // Same rule as the integration: does the off time belong to the next day?
+  function isOvernight(on, off) {
+    if (!on || !off) return false;
+    const a = parseSlotTime(on);
+    const b = parseSlotTime(off);
+    const aSun = a.kind === "sunrise" || a.kind === "sunset";
+    const bSun = b.kind === "sunrise" || b.kind === "sunset";
+    if (aSun && bSun) return NOMINAL_SUN[b.kind] + b.offset <= NOMINAL_SUN[a.kind] + a.offset;
+    if (bSun) return b.kind === "sunrise" && on >= "12:00";
+    if (aSun) return a.kind === "sunset" && off < "12:00";
+    return off <= on;
+  }
 
   // Electricity price from the Energy dashboard settings. Handles the flat grid entries
   // of current Home Assistant versions and the older "flow_from" list.
@@ -366,9 +437,10 @@
       gap: 12px;
       color: var(--pm-text);
     }
-    button, input { font: inherit; color: inherit; }
+    button, input, select { font: inherit; color: inherit; }
+    option, optgroup { color: var(--pm-text); background: var(--pm-card); }
     button { cursor: pointer; }
-    button:focus-visible, input:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--pm-accent); outline-offset: 2px; }
     .i { flex: none; display: block; }
     h2, h3, p { margin: 0; }
     .head { display: flex; align-items: flex-start; gap: 8px; }
@@ -440,13 +512,19 @@
     .slots { display: flex; flex-direction: column; gap: 8px; }
     .slots.dim { opacity: 0.55; }
     .slot { background: var(--pm-surface); border-radius: 12px; padding: 10px; display: grid; gap: 10px; }
-    .slot-times { display: flex; align-items: flex-end; gap: 8px; }
+    .slot-times { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 6.2em); gap: 6px; align-items: center; }
+    .slot-times .input { padding: 0 2px 0 7px; font-size: 0.875rem; }
+    .trow { display: contents; }
+    .tl { min-width: 1.9em; }
+    .sun-hint { grid-column: 1 / -1; margin: 0; }
+    .slot-days { display: flex; align-items: center; gap: 6px; }
+    .slot-days .days { flex: 1; min-width: 0; }
     .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
     .day { height: 40px; border: 0; border-radius: 9px; padding: 0; font-size: 0.8rem; font-weight: 600;
       background: color-mix(in srgb, var(--pm-text) 9%, transparent); }
     .day.on { background: var(--pm-accent); color: var(--pm-on-accent); }
-    @container pmcol (min-width: 560px) {
-      .slot { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); align-items: end; }
+    @container pmcol (min-width: 780px) {
+      .slot { grid-template-columns: minmax(0, 340px) minmax(0, 1fr); align-items: center; column-gap: 16px; }
     }
     .check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 0.9rem; cursor: pointer; }
     .check input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--pm-accent); }
@@ -607,6 +685,7 @@
       this._plugs = result.plugs || [];
       this._areas = result.areas || [];
       this._floors = result.floors || [];
+      this._sun = result.sun || null;
       this._isAdmin = !!result.is_admin;
       this._loadError = null;
       const tracked = new Set();
@@ -982,6 +1061,60 @@
       return `<label class="field" data-key="room"><span class="lbl">${esc(this._t("room"))}</span><select class="input" data-action="area" data-id="${esc(plug.id)}">${options}</select></label>${hint}`;
     }
 
+    // One row of a timer slot: "On  [Time | Sunrise | Sunset | Never]  [18:00 | offset]".
+    _timeRowHtml(id, sid, field, value) {
+      const t = parseSlotTime(value);
+      const label = this._t(field === "on" ? "slot_on" : "slot_off");
+      const data = `data-id="${id}" data-slot="${sid}" data-field="${field}"`;
+      const kinds = ["time", "sunrise", "sunset", "none"]
+        .map((kind) => `<option value="${kind}" ${t.kind === kind ? "selected" : ""}>${esc(this._t(`kind_${kind}`))}</option>`)
+        .join("");
+      let control = `<span data-key="v-none"></span>`;
+      if (t.kind === "time") {
+        control = `<input class="input" type="time" value="${esc(t.time)}" data-key="v-time" data-action="slot-time" ${data} aria-label="${esc(label)}">`;
+      } else if (t.kind !== "none") {
+        const offsets = SUN_OFFSETS.includes(t.offset) ? SUN_OFFSETS : [...SUN_OFFSETS, t.offset].sort((a, b) => a - b);
+        const options = offsets
+          .map((min) => `<option value="${min}" ${min === t.offset ? "selected" : ""}>${esc(this._offsetText(min))}</option>`)
+          .join("");
+        control = `<select class="input" data-key="v-sun" data-action="slot-offset" ${data} aria-label="${esc(this._t("offset"))}">${options}</select>`;
+      }
+      return `<div class="trow" data-key="row-${field}">
+        <span class="lbl tl">${esc(label)}</span>
+        <select class="input" data-action="slot-kind" ${data} aria-label="${esc(`${label}: ${this._t("kind")}`)}">${kinds}</select>
+        ${control}
+      </div>`;
+    }
+
+    _offsetText(min) {
+      if (!min) return this._t("offset_exact");
+      const abs = Math.abs(min);
+      const sign = min < 0 ? "\u2212" : "+";
+      if (abs % 60 === 0) return this._t("offset_h", { sign, n: abs / 60 });
+      if (abs === 90) return this._t("offset_h", { sign, n: "1\u00bd" });
+      return this._t("offset_min", { sign, n: abs });
+    }
+
+    // "Today: on 15:46 · off 08:01 (next day)" for slots that use sunrise or sunset.
+    _sunHint(slot) {
+      const usesSun = [slot.on, slot.off].some((v) => v && SUN_TIME_RE.test(v));
+      if (!usesSun || !this._sun) return "";
+      const on = resolveSlotTime(slot.on, this._sun);
+      const off = resolveSlotTime(slot.off, this._sun);
+      const overnight = isOvernight(slot.on, slot.off);
+      if (on !== null && off !== null && !overnight && off <= on) return this._t("sun_skip");
+      const parts = [];
+      if (on !== null) parts.push(this._t("sun_on", { time: this._clock(on) }));
+      if (off !== null) parts.push(this._t("sun_off", { time: this._clock(off) }) + (overnight ? ` ${this._t("next_day")}` : ""));
+      return parts.length ? this._t("sun_today", { times: parts.join(" \u00b7 ") }) : "";
+    }
+
+    _clock(minutes) {
+      const d = new Date();
+      d.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
+      return d.toLocaleTimeString(this._lang(), { hour: "2-digit", minute: "2-digit" });
+    }
+
     _scheduleHtml(plug) {
       const schedule = this._schedule(plug);
       const period = schedule.period || { enabled: false };
@@ -1006,13 +1139,17 @@
                 `<button class="day ${slot.days[i] ? "on" : ""}" aria-pressed="${slot.days[i] ? "true" : "false"}" data-action="day" data-id="${id}" data-slot="${sid}" data-day="${i}">${esc(label)}</button>`
             )
             .join("");
+          const hint = this._sunHint(slot);
           return `<div class="slot" data-key="slot-${sid}">
             <div class="slot-times">
-              <label class="field"><span class="lbl">${esc(this._t("on_at"))}</span><input class="input" type="time" value="${esc(slot.on || "")}" data-action="slot-time" data-field="on" data-id="${id}" data-slot="${sid}"></label>
-              <label class="field"><span class="lbl">${esc(this._t("off_at"))}</span><input class="input" type="time" value="${esc(slot.off || "")}" data-action="slot-time" data-field="off" data-id="${id}" data-slot="${sid}"></label>
+              ${this._timeRowHtml(id, sid, "on", slot.on)}
+              ${this._timeRowHtml(id, sid, "off", slot.off)}
+              ${hint ? `<p class="muted small sun-hint" data-key="sun-hint">${esc(hint)}</p>` : ""}
+            </div>
+            <div class="slot-days">
+              <div class="days" role="group" aria-label="${esc(this._t("weekdays"))}">${dayButtons}</div>
               <button class="icon-btn" data-action="slot-remove" data-id="${id}" data-slot="${sid}" aria-label="${esc(this._t("delete_time"))}">${ICON.trash}</button>
             </div>
-            <div class="days" role="group" aria-label="${esc(this._t("weekdays"))}">${dayButtons}</div>
           </div>`;
         })
         .join("");
@@ -1303,6 +1440,33 @@
         this._editSchedule(id, (s) => {
           const slot = s.slots.find((x) => x.id === el.dataset.slot);
           if (slot) slot[el.dataset.field] = el.value || null;
+        });
+      } else if (action === "slot-kind") {
+        this._editSchedule(id, (s) => {
+          const slot = s.slots.find((x) => x.id === el.dataset.slot);
+          if (!slot) return;
+          const field = el.dataset.field;
+          const before = parseSlotTime(slot[field]);
+          const kind = el.value;
+          if (kind === "none") slot[field] = null;
+          else if (kind === "time") {
+            // Start from today's time of the sun event, rounded to 5 minutes, or a common default.
+            const resolved = resolveSlotTime(slot[field], this._sun);
+            slot[field] =
+              resolved !== null && before.kind !== "none"
+                ? fromMinutes(Math.min(23 * 60 + 55, Math.round(resolved / 5) * 5))
+                : field === "on" ? "18:00" : "22:00";
+          } else {
+            const keep = before.kind === "sunrise" || before.kind === "sunset" ? before.offset : 0;
+            slot[field] = sunTimeValue(kind, keep);
+          }
+        });
+      } else if (action === "slot-offset") {
+        this._editSchedule(id, (s) => {
+          const slot = s.slots.find((x) => x.id === el.dataset.slot);
+          if (!slot) return;
+          const t = parseSlotTime(slot[el.dataset.field]);
+          if (t.kind === "sunrise" || t.kind === "sunset") slot[el.dataset.field] = sunTimeValue(t.kind, parseInt(el.value, 10) || 0);
         });
       } else if (action === "period-toggle") {
         this._editSchedule(id, (s) => {

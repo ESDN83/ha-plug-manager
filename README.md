@@ -44,8 +44,10 @@ Settings → Devices & services → Add integration → Plug Manager).
 - **Move plugs between rooms.** Portable plugs change rooms; pick the room in the card and Home Assistant's
   areas follow, so room-based dashboards and automations see the plug in its new place.
 - **Timer per plug.** Several on/off times, weekdays, overnight times, and an optional date range
-  (e.g. Christmas lights from 1 December to 6 January). The timer runs inside Home Assistant and catches up
-  switching times that a plug missed while it was unreachable or Home Assistant was offline.
+  (e.g. Christmas lights from 1 December to 6 January). Each time is a fixed time or **sunrise/sunset**, optionally
+  earlier or later (“30 min before sunset”), so “sunset to sunrise” works too. The timer runs inside Home
+  Assistant and catches up switching times that a plug missed while it was unreachable or Home Assistant was
+  offline.
 - **Only what the plug supports.** Power, total energy, voltage, current and temperature are shown when the
   plug has those sensors. Power-on behaviour after a power failure and the LED switch appear only if the
   device offers them.
@@ -151,6 +153,15 @@ include the plug in its new room – that is usually the point of moving it.
 
 - Times use the Home Assistant time zone.
 - An off time earlier than the on time means “the next morning” (e.g. on 22:00, off 01:00).
+- **Sunrise and sunset** are calculated for every day from the home location set in Home Assistant
+  (Settings → System → General), with an offset of up to two hours earlier or later. The card shows today's
+  resulting times below each entry.
+  - Sunset to sunrise runs overnight, every night, following the seasons.
+  - With a fixed time and a sun time, the slot runs overnight when it goes from the evening into the morning
+    (“sunset to 01:00”, “22:00 to sunrise”). Otherwise it stays within the day, and on days where the off time
+    comes before the on time it doesn't switch at all: “06:30 to sunrise” only switches while the sun rises
+    after 06:30, “sunset to 21:00” only while the sun sets before 21:00.
+  - Where the sun doesn't rise or set on a day (polar day or night), sun times are skipped.
 - **Missed switching times are caught up.** If a plug is unreachable at a switching time, Plug Manager
   switches it as soon as it is reachable again (the card shows “switches off once reachable”). After a
   restart of Home Assistant, switching times that fell into the downtime are caught up the same way (up to
@@ -185,7 +196,8 @@ connection.
 
 **Plug Manager** ist eine einfache Steckdosen-Karte für die ganze Familie. Alle sehen die freigegebenen
 Steckdosen, können sie schalten, umbenennen, Zeitschaltungen einstellen (mehrere Zeiten, Wochentage,
-Zeitraum wie „nur an Weihnachten“) und Verbrauch und Verlauf ansehen. Admins öffnen über das **Zahnrad** in
+Uhrzeit oder Sonnenauf-/-untergang mit Versatz wie „30 Min. vorher“, Zeitraum wie „nur an Weihnachten“) und
+Verbrauch und Verlauf ansehen. Admins öffnen über das **Zahnrad** in
 derselben Karte die Verwaltung: Steckdosen freigeben, ausblenden, **sperren** und optional **schützen**
 (gesperrte Steckdose geht sofort wieder an, falls sie ausgeschaltet wird).
 
