@@ -6,7 +6,7 @@
  * which serves this file and stores all settings.
  */
 (() => {
-  const CARD_VERSION = "0.5.1";
+  const CARD_VERSION = "0.5.2";
   const CARD_TAG = "plug-manager-card";
   if (customElements.get(CARD_TAG)) return;
 
@@ -120,6 +120,12 @@
       no_room: "No room",
       other_rooms: "Other rooms",
       room_strip_hint: "The room applies to the whole power strip.",
+      cfg_title: "Title",
+      cfg_area: "Only plugs in this area",
+      cfg_area_help: "Empty: all shared plugs. Settings (gear) always show all plugs.",
+      cfg_price: "Electricity price per kWh",
+      cfg_price_help: "Empty: from the Energy dashboard settings. 0 hides costs.",
+      cfg_currency: "Currency",
       catch_up_on: "switches on once reachable",
       catch_up_off: "switches off once reachable",
     },
@@ -229,6 +235,12 @@
       no_room: "Kein Raum",
       other_rooms: "Weitere Räume",
       room_strip_hint: "Der Raum gilt für die ganze Steckdosenleiste.",
+      cfg_title: "Titel",
+      cfg_area: "Nur Steckdosen in diesem Bereich",
+      cfg_area_help: "Leer: alle freigegebenen Steckdosen. Die Einstellungen (Zahnrad) zeigen immer alle.",
+      cfg_price: "Strompreis pro kWh",
+      cfg_price_help: "Leer: aus den Energie-Einstellungen. 0 blendet Kosten aus.",
+      cfg_currency: "Währung",
       catch_up_on: "schaltet ein, sobald erreichbar",
       catch_up_off: "schaltet aus, sobald erreichbar",
     },
@@ -608,6 +620,23 @@
 
     static getStubConfig() {
       return {};
+    }
+
+    // Visual editor in the dashboard. The area selector stores the area id, which _inArea accepts.
+    static getConfigForm() {
+      // Static: no hass here, Home Assistant sets <html lang> to the user's language.
+      const dict = I18N[(document.documentElement.lang || "en").split("-")[0]] || I18N.en;
+      const t = (key) => dict[key] || I18N.en[key];
+      return {
+        schema: [
+          { name: "title", selector: { text: {} } },
+          { name: "area", selector: { area: {} } },
+          { name: "price", selector: { number: { min: 0, step: 0.001, mode: "box" } } },
+          { name: "currency", selector: { text: {} } },
+        ],
+        computeLabel: (field) => t(`cfg_${field.name}`),
+        computeHelper: (field) => t(`cfg_${field.name}_help`),
+      };
     }
 
     setConfig(config) {

@@ -90,6 +90,8 @@ and continue with step 3 above.
 
 ## Card options
 
+All options can be set in the card's visual editor, or in YAML:
+
 ```yaml
 type: custom:plug-manager-card
 title: Plugs          # optional, default "Plugs" / "Steckdosen"
@@ -211,7 +213,7 @@ Den Raum wählt man direkt in der Karte (praktisch für mobile Steckdosen); er w
 gesetzt, raumbasierte Dashboards und Automationen sehen die Steckdose dann im neuen Raum.
 Den Strompreis für die Kostenanzeige übernimmt die Karte automatisch aus den Energie-Einstellungen von Home
 Assistant (fester Preis oder Preis-Sensor, z. B. Tibber); mit `price:` in der Karte lässt er sich überschreiben.
-Mit `area: Wohnzimmer` in der Karte zeigt sie nur die Steckdosen dieses Raums, z. B. für eine Karte pro Raumansicht.
+Im Karteneditor (oder mit `area: Wohnzimmer` in YAML) lässt sich ein Bereich wählen; dann zeigt die Karte nur die Steckdosen dieses Raums, z. B. für eine Karte pro Raumansicht.
 
 <img src="docs/images/phone-german.png" alt="Kartenansicht auf Deutsch ohne Admin-Rechte" width="260">
 

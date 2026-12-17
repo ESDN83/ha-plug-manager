@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2] - 2026-12-17
+
+### Added
+
+- **Visual card editor** for title, area, electricity price and currency. The area is picked from the
+  areas in Home Assistant.
+
 ## [0.5.1] - 2026-12-17
 
 ### Added
