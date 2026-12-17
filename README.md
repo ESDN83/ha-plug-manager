@@ -95,7 +95,11 @@ type: custom:plug-manager-card
 title: Plugs          # optional, default "Plugs" / "Steckdosen"
 price: 0.30           # optional, overrides the electricity price (0 hides costs)
 currency: EUR         # optional, default: the currency set in Home Assistant
+area: Landing         # optional, only show plugs in this area (name or area id)
 ```
+
+With `area:` you can put one card in each room view. The gear still opens the settings for all plugs; the room
+of a plug is set there or in Home Assistant.
 
 All other settings (shared, locked, timers) are stored by the integration and are the same on every device
 and for every user.
@@ -207,6 +211,7 @@ Den Raum wählt man direkt in der Karte (praktisch für mobile Steckdosen); er w
 gesetzt, raumbasierte Dashboards und Automationen sehen die Steckdose dann im neuen Raum.
 Den Strompreis für die Kostenanzeige übernimmt die Karte automatisch aus den Energie-Einstellungen von Home
 Assistant (fester Preis oder Preis-Sensor, z. B. Tibber); mit `price:` in der Karte lässt er sich überschreiben.
+Mit `area: Wohnzimmer` in der Karte zeigt sie nur die Steckdosen dieses Raums, z. B. für eine Karte pro Raumansicht.
 
 <img src="docs/images/phone-german.png" alt="Kartenansicht auf Deutsch ohne Admin-Rechte" width="260">
 

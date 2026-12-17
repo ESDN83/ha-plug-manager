@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1] - 2026-12-17
+
+### Added
+
+- **`area:` card option** shows only the plugs in one area, by name or area id, so each room view can have
+  its own card ([#1](https://github.com/ESDN83/ha-plug-manager/issues/1)). The gear still manages all plugs.
+
 ## [0.5.0] - 2026-12-01
 
 Sunrise and sunset in the timer. Asked for on the Home Assistant forum, for Christmas lights that follow

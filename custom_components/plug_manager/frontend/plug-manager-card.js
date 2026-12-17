@@ -6,7 +6,7 @@
  * which serves this file and stores all settings.
  */
 (() => {
-  const CARD_VERSION = "0.5.0";
+  const CARD_VERSION = "0.5.1";
   const CARD_TAG = "plug-manager-card";
   if (customElements.get(CARD_TAG)) return;
 
@@ -616,7 +616,7 @@
     }
 
     getCardSize() {
-      const count = this._plugs ? this._plugs.filter((p) => p.visible && !p.is_new).length : 3;
+      const count = this._plugs ? this._plugs.filter((p) => p.visible && !p.is_new && this._inArea(p)).length : 3;
       return 2 + count;
     }
 
@@ -709,6 +709,14 @@
         if (old.states[id] !== hass.states[id]) return true;
       }
       return false;
+    }
+
+    // `area:` in the card config limits the user view to one area, by name or area id.
+    _inArea(plug) {
+      const area = this._config.area;
+      if (!area) return true;
+      const wanted = String(area).trim().toLowerCase();
+      return (plug.area_id || "").toLowerCase() === wanted || (plug.area || "").trim().toLowerCase() === wanted;
     }
 
     _plug(id) {
@@ -967,7 +975,7 @@
       }
       const isAdmin = this._isAdmin && !(this._hass.user && this._hass.user.is_admin === false);
       const adminMode = isAdmin && this._ui.admin;
-      const shared = this._plugs.filter((p) => !p.is_new && p.visible);
+      const shared = this._plugs.filter((p) => !p.is_new && p.visible && this._inArea(p));
       const onCount = shared.filter((p) => this._state(p.entity_id)?.state === "on").length;
       const known = this._plugs.filter((p) => !p.is_new);
       const title = adminMode ? this._t("manage_title") : this._config.title || this._t("title");
