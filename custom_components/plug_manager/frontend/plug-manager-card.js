@@ -13,238 +13,30 @@
   // ------------------------------------------------------------------
   // Translations
   // ------------------------------------------------------------------
-  const I18N = {
-    en: {
-      title: "Plugs",
-      manage_title: "Manage plugs",
-      summary_on: "{on} of {total} on",
-      admin_summary: "{visible} shared · {locked} locked",
-      admin_only: "Only admins see this view. Choose which plugs everyone can see and which are locked.",
-      open_settings: "Manage plugs",
-      done: "Done",
-      new_found: "New plugs",
-      share: "Show to everyone",
-      keep_hidden: "Add hidden",
-      keep_all_hidden: "Add all hidden",
-      all_plugs: "All plugs",
-      col_visible: "Visible",
-      col_locked: "Locked",
-      guard: "Protection: switch back on immediately if it turns off",
-      admin_hint: "Pair new plugs in Home Assistant as usual (Zigbee, Matter, …). They then show up here under “New plugs”.",
-      on: "On",
-      off: "Off",
-      unavailable: "Not reachable",
-      locked: "Locked",
-      turn_on: "Turn {name} on",
-      turn_off: "Turn {name} off",
-      locked_info: "This plug is locked. It can't be switched or scheduled here.",
-      name: "Name",
-      rename: "Rename",
-      new_name: "New name",
-      save: "Save",
-      cancel: "Cancel",
-      rename_hint: "Only the displayed name changes. Automations and scripts keep working.",
-      schedule: "Timer",
-      schedule_active: "Timer active",
-      no_times: "No times set yet.",
-      slot_on: "On",
-      slot_off: "Off",
-      kind: "Switches",
-      kind_time: "Time",
-      kind_sunrise: "Sunrise",
-      kind_sunset: "Sunset",
-      kind_none: "Never",
-      offset: "Earlier or later",
-      offset_exact: "exactly",
-      offset_min: "{sign}{n} min",
-      offset_h: "{sign}{n} h",
-      sun_today: "Today: {times}",
-      sun_on: "on {time}",
-      sun_off: "off {time}",
-      next_day: "(next day)",
-      sun_skip: "Doesn't switch today: the off time comes before the on time.",
-      delete_time: "Delete this time",
-      add_time: "Add time",
-      weekdays: "Weekdays",
-      days: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
-      period: "Only during a period (e.g. Christmas)",
-      from: "From",
-      to: "To",
-      saving: "Saving…",
-      saved: "Saved",
-      incomplete: "Not saved yet: please fill in all times and dates.",
-      save_error: "Could not save: {msg}",
-      next_on: "on {when}",
-      next_off: "off {when}",
-      at_time: "at {time}",
-      tomorrow_at: "tomorrow at {time}",
-      day_at: "{day} at {time}",
-      values: "Consumption & values",
-      tap_hint: "Tap a value to see its history.",
-      power: "Power",
-      energy: "Total",
-      voltage: "Voltage",
-      current: "Current",
-      temperature: "Temperature",
-      history_of: "History: {label}",
-      consumption: "Consumption",
-      range_24h: "24 h",
-      range_30d: "30 days",
-      time_range: "Time range",
-      max: "Max",
-      avg: "Ø",
-      min: "Min",
-      sum: "Total",
-      since_24h: "24 h ago",
-      since_30d: "30 days ago",
-      now: "now",
-      no_history: "No history for this value yet.",
-      loading: "Loading…",
-      settings: "Settings",
-      restore: "After a power failure",
-      restore_off: "Off",
-      restore_on: "On",
-      restore_previous: "As before",
-      led: "LED on the plug",
-      empty: "No plugs are shared yet.",
-      empty_admin: "Use the gear icon to choose which plugs everyone can see.",
-      not_loaded: "The Plug Manager integration is not set up. Add it under Settings → Devices & services.",
-      footer: "Tap a plug for its name, times and consumption. Only what the plug supports is shown.",
-      error: "Error: {msg}",
-      cost_entity: "Costs per hour with the electricity price from the Energy dashboard.",
-      cost_estimate: "Estimated costs with the current electricity price (the price sensor has no long-term statistics).",
-      cost_fixed: "Costs with the fixed electricity price from the Energy dashboard.",
-      cost_card: "Costs with the price set in the card.",
-      cost_30d: "≈ {cost} in 30 days",
-      room: "Room",
-      no_room: "No room",
-      other_rooms: "Other rooms",
-      room_strip_hint: "The room applies to the whole power strip.",
-      cfg_title: "Title",
-      cfg_area: "Only plugs in this area",
-      cfg_area_help: "Empty: all shared plugs. Settings (gear) always show all plugs.",
-      cfg_price: "Electricity price per kWh",
-      cfg_price_help: "Empty: from the Energy dashboard settings. 0 hides costs.",
-      cfg_currency: "Currency",
-      catch_up_on: "switches on once reachable",
-      catch_up_off: "switches off once reachable",
-    },
-    de: {
-      title: "Steckdosen",
-      manage_title: "Steckdosen verwalten",
-      summary_on: "{on} von {total} an",
-      admin_summary: "{visible} für alle sichtbar · {locked} gesperrt",
-      admin_only: "Diesen Teil sehen nur Admins. Hier legst du fest, welche Steckdosen alle sehen und welche gesperrt sind.",
-      open_settings: "Steckdosen verwalten",
-      done: "Fertig",
-      new_found: "Neu gefunden",
-      share: "Für alle freigeben",
-      keep_hidden: "Nur übernehmen",
-      keep_all_hidden: "Alle übernehmen (ausgeblendet)",
-      all_plugs: "Alle Steckdosen",
-      col_visible: "Sichtbar",
-      col_locked: "Gesperrt",
-      guard: "Schutz: sofort wieder einschalten, falls sie ausgeht",
-      admin_hint: "Neue Steckdosen lernst du wie gewohnt in Home Assistant an (Zigbee, Matter …). Danach stehen sie hier unter „Neu gefunden“.",
-      on: "An",
-      off: "Aus",
-      unavailable: "Nicht erreichbar",
-      locked: "Gesperrt",
-      turn_on: "{name} einschalten",
-      turn_off: "{name} ausschalten",
-      locked_info: "Diese Steckdose ist gesperrt. Sie lässt sich hier weder schalten noch planen.",
-      name: "Name",
-      rename: "Umbenennen",
-      new_name: "Neuer Name",
-      save: "Speichern",
-      cancel: "Abbrechen",
-      rename_hint: "Ändert nur den angezeigten Namen. Automationen und Skripte laufen weiter.",
-      schedule: "Zeitschaltung",
-      schedule_active: "Zeitschaltung aktiv",
-      no_times: "Noch keine Zeiten eingestellt.",
-      slot_on: "An",
-      slot_off: "Aus",
-      kind: "Schaltet",
-      kind_time: "Uhrzeit",
-      kind_sunrise: "Sonnenaufgang",
-      kind_sunset: "Sonnenuntergang",
-      kind_none: "Nie",
-      offset: "Früher oder später",
-      offset_exact: "genau",
-      offset_min: "{sign}{n} Min.",
-      offset_h: "{sign}{n} Std.",
-      sun_today: "Heute: {times}",
-      sun_on: "an {time}",
-      sun_off: "aus {time}",
-      next_day: "(am nächsten Tag)",
-      sun_skip: "Schaltet heute nicht: Aus liegt vor An.",
-      delete_time: "Diese Zeit löschen",
-      add_time: "Weitere Zeit hinzufügen",
-      weekdays: "Wochentage",
-      days: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
-      period: "Nur in einem Zeitraum (z. B. Weihnachten)",
-      from: "Von",
-      to: "Bis",
-      saving: "Speichert …",
-      saved: "Gespeichert",
-      incomplete: "Noch nicht gespeichert: Bitte alle Zeiten und Daten ausfüllen.",
-      save_error: "Speichern fehlgeschlagen: {msg}",
-      next_on: "an {when}",
-      next_off: "aus {when}",
-      at_time: "um {time}",
-      tomorrow_at: "morgen um {time}",
-      day_at: "{day} um {time}",
-      values: "Verbrauch und Werte",
-      tap_hint: "Wert antippen, um den Verlauf zu sehen.",
-      power: "Leistung",
-      energy: "Gesamt",
-      voltage: "Spannung",
-      current: "Stromstärke",
-      temperature: "Temperatur",
-      history_of: "Verlauf: {label}",
-      consumption: "Verbrauch",
-      range_24h: "24 Std.",
-      range_30d: "30 Tage",
-      time_range: "Zeitraum",
-      max: "Max",
-      avg: "Ø",
-      min: "Min",
-      sum: "Summe",
-      since_24h: "vor 24 Std.",
-      since_30d: "vor 30 Tagen",
-      now: "jetzt",
-      no_history: "Für diesen Wert gibt es noch keinen Verlauf.",
-      loading: "Lädt …",
-      settings: "Einstellungen",
-      restore: "Nach Stromausfall",
-      restore_off: "Aus",
-      restore_on: "An",
-      restore_previous: "Wie vorher",
-      led: "LED an der Steckdose",
-      empty: "Noch keine Steckdosen freigegeben.",
-      empty_admin: "Über das Zahnrad legst du fest, welche Steckdosen alle sehen.",
-      not_loaded: "Die Integration „Plug Manager“ ist nicht eingerichtet. Füge sie unter Einstellungen → Geräte & Dienste hinzu.",
-      footer: "Auf eine Steckdose tippen: Name, Zeiten, Verbrauch. Es erscheint nur, was die jeweilige Steckdose kann.",
-      error: "Fehler: {msg}",
-      cost_entity: "Kosten stundengenau mit dem Strompreis aus dem Energie-Dashboard.",
-      cost_estimate: "Kosten geschätzt mit dem aktuellen Strompreis (der Preis-Sensor hat keine Langzeit-Statistik).",
-      cost_fixed: "Kosten mit dem festen Strompreis aus dem Energie-Dashboard.",
-      cost_card: "Kosten mit dem in der Karte eingestellten Preis.",
-      cost_30d: "≈ {cost} in 30 Tagen",
-      room: "Raum",
-      no_room: "Kein Raum",
-      other_rooms: "Weitere Räume",
-      room_strip_hint: "Der Raum gilt für die ganze Steckdosenleiste.",
-      cfg_title: "Titel",
-      cfg_area: "Nur Steckdosen in diesem Bereich",
-      cfg_area_help: "Leer: alle freigegebenen Steckdosen. Die Einstellungen (Zahnrad) zeigen immer alle.",
-      cfg_price: "Strompreis pro kWh",
-      cfg_price_help: "Leer: aus den Energie-Einstellungen. 0 blendet Kosten aus.",
-      cfg_currency: "Währung",
-      catch_up_on: "schaltet ein, sobald erreichbar",
-      catch_up_off: "schaltet aus, sobald erreichbar",
-    },
-  };
+  const LANG_URL = "/api/plug_manager/lang/";
+  const I18N = {}; // filled from the "common" section of translations/<code>.json
+  const I18N_LOADING = {};
+
+  function langCode(lang) {
+    return String(lang || "en").split("-")[0].toLowerCase();
+  }
+
+  // Loads the card texts of one language once; a missing file simply falls back to English.
+  function loadLang(lang) {
+    const code = langCode(lang);
+    if (!I18N_LOADING[code]) {
+      I18N_LOADING[code] = fetch(`${LANG_URL}${code}.json?v=${CARD_VERSION}`, { cache: "no-cache" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && data.common) I18N[code] = data.common;
+          return !!(data && data.common);
+        })
+        .catch(() => false);
+    }
+    return I18N_LOADING[code];
+  }
+
+  loadLang("en");
 
   const PLATFORM_LABELS = {
     zha: "Zigbee", mqtt: "MQTT", matter: "Matter", fritzbox: "FRITZ!DECT", shelly: "Shelly",
@@ -623,10 +415,12 @@
     }
 
     // Visual editor in the dashboard. The area selector stores the area id, which _inArea accepts.
-    static getConfigForm() {
+    static async getConfigForm() {
       // Static: no hass here, Home Assistant sets <html lang> to the user's language.
-      const dict = I18N[(document.documentElement.lang || "en").split("-")[0]] || I18N.en;
-      const t = (key) => dict[key] || I18N.en[key];
+      const lang = langCode(document.documentElement.lang);
+      await Promise.all([loadLang("en"), loadLang(lang)]);
+      const dict = I18N[lang] || I18N.en || {};
+      const t = (key) => dict[key] || (I18N.en || {})[key] || key;
       return {
         schema: [
           { name: "title", selector: { text: {} } },
@@ -768,9 +562,14 @@
     }
 
     _t(key, vars) {
-      const base = this._lang().split("-")[0];
-      const dict = I18N[base] || I18N.en;
-      let text = dict[key] !== undefined ? dict[key] : I18N.en[key] !== undefined ? I18N.en[key] : key;
+      const base = langCode(this._lang());
+      if (this._langAsked !== base) {
+        this._langAsked = base;
+        Promise.all([loadLang("en"), loadLang(base)]).then(() => this._scheduleRender());
+      }
+      const dict = I18N[base] || I18N.en || {};
+      const en = I18N.en || {};
+      let text = dict[key] !== undefined ? dict[key] : en[key] !== undefined ? en[key] : key;
       if (vars && typeof text === "string") {
         for (const [name, value] of Object.entries(vars)) text = text.split(`{${name}}`).join(String(value));
       }
@@ -1155,7 +954,7 @@
     _scheduleHtml(plug) {
       const schedule = this._schedule(plug);
       const period = schedule.period || { enabled: false };
-      const days = this._t("days");
+      const days = [1, 2, 3, 4, 5, 6, 7].map((n) => this._t(`day_${n}`));
       const id = esc(plug.id);
       const saveState = this._saveState[plug.id];
       let badge = "";
