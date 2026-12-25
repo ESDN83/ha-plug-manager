@@ -8,6 +8,10 @@ from copy import deepcopy
 from datetime import date, datetime, time, timedelta
 import logging
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
+
+import astral
+import astral.sun
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Context, Event, HomeAssistant, callback
@@ -24,7 +28,6 @@ from homeassistant.helpers.event import (
     async_track_time_change,
 )
 from homeassistant.helpers.start import async_at_started
-from homeassistant.helpers.sun import get_astral_location
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -537,9 +540,11 @@ class PlugManager:
             self._sun_cache.clear()
         result: time | None
         try:
-            location, elevation = get_astral_location(self.hass)
-            # local=True: the sunset of this local day, also where it falls on the next UTC day.
-            at = getattr(location, event)(date=day, local=True, observer_elevation=elevation)
+            # Built from the HA config instead of the deprecated get_astral_location helper.
+            # tzinfo: the sunset of this local day, also where it falls on the next UTC day.
+            config = self.hass.config
+            observer = astral.Observer(config.latitude, config.longitude, config.elevation)
+            at = getattr(astral.sun, event)(observer, day, tzinfo=ZoneInfo(str(config.time_zone)))
         except ValueError:
             result = None
         else:
